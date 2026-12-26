@@ -138,7 +138,7 @@
   </div>
   <div id="xrStatus">Checking for WebXR… On Quest 3, open this page in the Quest Browser and tap
     “Enter Mixed Reality” for passthrough in your real room. It asks permission to read your room
-    geometry (floor, walls, furniture), places the hoard in the room and sets the portal domes into its walls. The
+    geometry (floor, walls, furniture), places the hoard between you and the room center and sets the portal domes inside its walls. The
     “Room debug” button (upper left) toggles transparent overlays of that geometry — in the
     headset, point a controller at its in-world twin and pull the trigger, or squeeze.
     The preview simulates a living room for testing on phone/desktop.</div>
@@ -167,7 +167,7 @@
 /* ================================================================
    DRAGON HOARD MR — Quest 3 WebXR mixed-reality shooting gallery.
    You are the dragon; tiny fantasy raiders steal gold pieces from
-   a central hoard and escape through two shielded portals.
+   a hoard near you and escape through two shielded portals.
    One trigger: quick tap = flame spurt, hold 500ms = fireball.
    Rendering: instanced unit parts (shared geo/materials), pooled
    particles/projectiles/gold, no shadows/post in XR, adaptive
@@ -199,7 +199,7 @@ var CFG = {
   portalRadius: 0.55,               // ~22in shield sphere
   breathMax: 100, flameCost: 3, fireballCost: 20, breathRegen: 26, // per sec, generous
   holdMs: 500, flameSpeed: 15, fireballSpeed: 5.4, fireballGrav: -3.6,
-  blastRadius: 0.78,                // ~28in
+  blastRadius: 0.39,                // explosion radius, halved (was 0.78)
   flameRange: 9
 };
 var TYPES = {
@@ -322,9 +322,9 @@ function glowSprite(color, scale, opacity) {
 
 /* ---------------- layout (meters, floor y=0) ---------------- */
 var layout = {
-  hoard: new THREE.Vector3(0, 0, -1.35),
+  hoard: new THREE.Vector3(0, 0, -0.55),   // between room center and player
   // portal centers sit ON a wall/boundary; portalDirs point into the room
-  portals: [new THREE.Vector3(-1.95, 0, -3.775), new THREE.Vector3(1.95, 0, -3.775)],
+  portals: [new THREE.Vector3(-1.95, 0, -3.735), new THREE.Vector3(1.95, 0, -3.735)],
   portalDirs: [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)],
   floorY: 0, bounds: { minX: -3.1, maxX: 3.1, minZ: -3.70, maxZ: 2.6 },
   obstacles: [],  // {minX,maxX,minZ,maxZ,top,bottom,label,source} furniture AABBs
@@ -490,18 +490,6 @@ var shieldShader = {
     " float a = 0.05 + fr * 0.55 + bands * 0.045 + uPulse * 0.35;" +
     " gl_FragColor = vec4(uColor * (0.8 + fr * 1.6 + uPulse), a); }"
 };
-var portalShader = {
-  vertexShader: "varying vec2 vUv; void main(){ vUv = uv;" +
-    " gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-  fragmentShader: "uniform float uTime; uniform vec3 uColor; varying vec2 vUv;" +
-    "void main(){ vec2 p = vUv - 0.5; float r = length(p) * 2.0;" +
-    " float ang = atan(p.y, p.x);" +
-    " float swirl = 0.5 + 0.5 * sin(ang * 3.0 + r * 9.0 - uTime * 2.6);" +
-    " float core = smoothstep(1.0, 0.0, r);" +
-    " float a = core * (0.35 + swirl * 0.5) * smoothstep(1.0, 0.82, r);" +
-    " vec3 col = mix(uColor, vec3(1.0), pow(core, 3.0) * 0.8);" +
-    " gl_FragColor = vec4(col, a); }"
-};
 var portals = [];
 function makePortal(color) {
   var grp = new THREE.Group();
@@ -518,21 +506,17 @@ function makePortal(color) {
     new THREE.SphereGeometry(CFG.portalRadius, 28, 14, 0, Math.PI, 0, Math.PI / 2),
     shieldMat);
   shield.renderOrder = 8; grp.add(shield);
-  var discMat = new THREE.ShaderMaterial({
-    vertexShader: portalShader.vertexShader, fragmentShader: portalShader.fragmentShader,
-    uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(color) } },
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-  // the portal itself: a semicircular swirl on the flat wall face
+  // the portal itself: a solid black semicircle on the flat wall face,
+  // so raiders staging inside the dome read against darkness
   var disc = new THREE.Mesh(
-    new THREE.CircleGeometry(CFG.portalRadius * 0.94, 36, 0, Math.PI), discMat);
-  disc.position.z = 0.02; disc.renderOrder = 7; grp.add(disc);
+    new THREE.CircleGeometry(CFG.portalRadius * 0.98, 36, 0, Math.PI),
+    new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
+  disc.position.z = 0.015; disc.renderOrder = 7; grp.add(disc);
   var ring = new THREE.Mesh(
     new THREE.TorusGeometry(CFG.portalRadius * 0.96, 0.016, 8, 44, Math.PI),
     new THREE.MeshStandardMaterial({ color: 0x2a2a33, emissive: color, emissiveIntensity: 1.4,
       roughness: 0.4, metalness: 0.6 }));
   ring.position.z = 0.025; grp.add(ring);
-  var glow = glowSprite(color, 1.05, 0.26);
-  glow.position.set(0, CFG.portalRadius * 0.42, CFG.portalRadius * 0.30); grp.add(glow);
   // semicircular footprint arc on the floor (the emergence boundary);
   // thetaStart PI puts the arc on the room side after the X rotation
   var groundRing = new THREE.Mesh(
@@ -542,7 +526,7 @@ function makePortal(color) {
       side: THREE.DoubleSide, depthWrite: false }));
   groundRing.rotation.x = -Math.PI / 2; groundRing.position.y = 0.012; grp.add(groundRing);
   scene.add(grp);
-  return { grp: grp, shield: shield, shieldMat: shieldMat, disc: disc, discMat: discMat,
+  return { grp: grp, shield: shield, shieldMat: shieldMat, disc: disc,
            ring: ring, pulse: 0, center: new THREE.Vector3(),
            dir: new THREE.Vector3(0, 0, 1) };
 }
@@ -888,10 +872,11 @@ function rebuildDebugStatic() {
   for (var oi = 0; oi < layout.obstacles.length; oi++) {
     debugStaticGroup.add(debugBoxOverlay(layout.obstacles[oi]));
   }
-  debugStaticGroup.add(debugRing(layout.hoard.x, layout.hoard.z, 0.24, 0xffd34d, fy + 0.03));
+  debugStaticGroup.add(debugRing(layout.hoard.x, layout.hoard.z, 0.24, 0xffd34d,
+    layout.hoard.y + 0.03));
   debugStaticGroup.add(debugLine([
     new THREE.Vector3(layout.hoard.x, fy, layout.hoard.z),
-    new THREE.Vector3(layout.hoard.x, fy + 1.1, layout.hoard.z)], 0xffd34d, 0.9, false));
+    new THREE.Vector3(layout.hoard.x, layout.hoard.y + 1.1, layout.hoard.z)], 0xffd34d, 0.9, false));
   var portalCols = [0x37c8e8, 0xb46ae8];
   for (var pi = 0; pi < 2; pi++) {
     debugStaticGroup.add(debugRing(layout.portals[pi].x, layout.portals[pi].z,
@@ -941,6 +926,7 @@ function debugLines() {
   }
   if (layout.obstacles.length > 8) lines.push("  … +" + (layout.obstacles.length - 8) + " more");
   lines.push("hoard: " + fmtM(layout.hoard.x) + ", " + fmtM(layout.hoard.z) +
+    (layout.hoard.y > layout.floorY + 0.08 ? " (on table, y=" + fmtM(layout.hoard.y) + ")" : "") +
     "  portals: " + fmtM(layout.portals[0].x) + "," + fmtM(layout.portals[0].z) +
     " / " + fmtM(layout.portals[1].x) + "," + fmtM(layout.portals[1].z));
   if (room.note) lines.push(room.note);
@@ -1694,7 +1680,7 @@ function hoardGoldSpot(i) {
   return {
     x: layout.hoard.x + Math.cos(a) * r,
     z: layout.hoard.z + Math.sin(a) * r,
-    y: layout.floorY + 0.038 + layer * 0.030
+    y: layout.hoard.y + 0.038 + layer * 0.030
   };
 }
 function resetGold() {
@@ -1783,6 +1769,8 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     var lat = rand(-0.15, 0.15);
     u.x = p.x + dir.x * 0.09 - dir.z * lat;
     u.z = p.z + dir.z * 0.09 + dir.x * lat;
+    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.10, 0.04);
+    u.x = spawnPt.x; u.z = spawnPt.z;
     u.y = layout.floorY;
     // exit point: fan out through the dome's floor perimeter, staying
     // within the room-side hemisphere
@@ -1970,8 +1958,8 @@ function spawnAttract() {
 /* ---------------- damage / stun / launch ---------------- */
 function vaporizeUnit(u) {
   dropCarriedGold(u, 0.5);
-  burst(u.x, u.y + u.h * 0.55, u.z, 34, 1.15, 0.65, FLAME_COLORS, 1.4, 0.55);
-  burst(u.x, u.y + u.h * 0.55, u.z, 12, 0.5, 0.9, [0x9a9a9a, 0x6a6a6a], 0.9, 0.35);
+  burst(u.x, u.y + u.h * 0.55, u.z, 17, 0.6, 0.65, FLAME_COLORS, 1.4, 0.3);
+  burst(u.x, u.y + u.h * 0.55, u.z, 6, 0.3, 0.9, [0x9a9a9a, 0x6a6a6a], 0.9, 0.2);
   AudioSys.vaporize();
   G.vaporized++;
   deactivateUnit(u);
@@ -1984,7 +1972,7 @@ function stunUnit(u, duration, dropGold) {
   }
   u.state = "stunned"; u.stateT = 0; u.stunT = Math.max(u.stunT, duration);
   u.castTarget = -1;
-  burst(u.x, u.y + u.h * 1.05, u.z, 6, 0.35, 0.55, [0xffe082, 0xffffff], -0.4, 0.15);
+  burst(u.x, u.y + u.h * 1.05, u.z, 4, 0.2, 0.55, [0xffe082, 0xffffff], -0.4, 0.1);
 }
 /* solid unblocked hit: drop gold, hurt, maybe vaporize */
 function hitUnit(u, dmg, fromX, fromZ) {
@@ -2021,6 +2009,8 @@ function steerToward(u, tx, tz, speed, dt) {
   // obstacle avoidance: repel from closest point of each AABB
   for (var i = 0; i < layout.obstacles.length; i++) {
     var o = layout.obstacles[i];
+    if (tx > o.minX - 0.05 && tx < o.maxX + 0.05 &&
+        tz > o.minZ - 0.05 && tz < o.maxZ + 0.05) continue;  // target is on it
     if (u.y > layout.floorY + o.top - 0.04) continue;   // standing on top: free
     if (u.y + u.h < layout.floorY + (o.bottom || 0)) continue;  // underneath: free
     var cx = clamp(u.x, o.minX, o.maxX), cz = clamp(u.z, o.minZ, o.maxZ);
@@ -2142,7 +2132,8 @@ function updateUnit(u, dt) {
       }
       var dg = steerToward(u, g.x, g.z, unitSpeed(u), dt);
       integrateUnit(u, dt);
-      if (dg < 0.11 && Math.abs(u.y - (g.y - 0.05)) < 0.45) {
+      var reach = g.y > u.y + 0.18 ? 0.36 : 0.11;   // reach up onto a table
+      if (dg < reach && Math.abs(u.y - (g.y - 0.05)) < 0.75) {
         u.state = "pickup"; u.stateT = 0; u.vx = u.vz = 0;
       }
       // stuck? sidestep briefly
@@ -2585,8 +2576,8 @@ function fireFireball(origin, dir) {
 function explode(pos) {
   AudioSys.boom();
   spawnBubble(pos, CFG.blastRadius);
-  burst(pos.x, pos.y, pos.z, 64, 2.3, 0.75, FLAME_COLORS, 1.1, 0.7);
-  burst(pos.x, pos.y, pos.z, 22, 1.1, 1.1, [0x8a8a8a, 0x5a5a5a], 0.7, 0.5);
+  burst(pos.x, pos.y, pos.z, 44, 1.15, 0.75, FLAME_COLORS, 1.1, 0.35);
+  burst(pos.x, pos.y, pos.z, 14, 0.55, 1.1, [0x8a8a8a, 0x5a5a5a], 0.7, 0.25);
   var R = CFG.blastRadius;
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
@@ -2617,9 +2608,9 @@ function explode(pos) {
     var gfall = clamp(1 - gd / R, 0.15, 1);
     if (g.state === "hoard") { g.state = "loose"; g.claimedBy = -1; }
     var ginv = 1 / (gd || 0.05);
-    g.vx += gx * ginv * 1.7 * gfall + rand(-0.2, 0.2);
-    g.vz += gz * ginv * 1.7 * gfall + rand(-0.2, 0.2);
-    g.vy = Math.max(g.vy, 1.3 * gfall);
+    g.vx += gx * ginv * 1.35 * gfall + rand(-0.15, 0.15);
+    g.vz += gz * ginv * 1.35 * gfall + rand(-0.15, 0.15);
+    g.vy = Math.max(g.vy, 1.05 * gfall);
     g.y += 0.02;
   }
   recountGold();
@@ -2675,11 +2666,11 @@ function updateProjectiles(dt, time) {
       // shield knight blocks frontal flame
       if (u.type === "knight" && facingDot(u, _pa.x, _pa.z) > 0.30 && hy < u.y + u.h * 0.82) {
         AudioSys.clang();
-        burst(hx, hy, hz, 16, 1.3, 0.4, [0xfff3b0, 0xffd34d, 0xff9a2e], 1.2, 0.4);
+        burst(hx, hy, hz, 8, 0.65, 0.4, [0xfff3b0, 0xffd34d, 0xff9a2e], 1.2, 0.2);
         u.lean = -0.28;                       // stagger, keeps its gold
         u.vx += _bv1.x * 0.35; u.vz += _bv1.z * 0.35;
       } else {
-        burst(hx, hy, hz, 20, 1.5, 0.45, FLAME_COLORS, 0.8, 0.4);
+        burst(hx, hy, hz, 10, 0.75, 0.45, FLAME_COLORS, 0.8, 0.2);
         hitUnit(u, 1, _pa.x, _pa.z);
       }
       p.active = false; p.mesh.visible = false;
@@ -3030,7 +3021,8 @@ if (navigator.xr && navigator.xr.isSessionSupported) {
       ? "Mixed reality is available on this device. Tap “Enter Mixed Reality” and allow passthrough " +
         "plus room-geometry access (floor, walls, furniture from Space Setup) when the headset asks. " +
         "Stand or sit facing the middle of your room; the hoard and portals are placed inside the " +
-        "detected room, portals domed into its walls. Either controller works — quick trigger tap = flame, hold ½s = fireball. " +
+        "detected room — hoard between you and the room center (on a table if one stands there), " +
+        "portal domes attached inside its walls. Either controller works — quick trigger tap = flame, hold ½s = fireball. " +
         "Squeeze (or point at the upper-left Room debug button and pull the trigger) to see the " +
         "detected room geometry as transparent overlays."
       : "WebXR immersive-ar isn't available in this browser, so the preview simulates a living room. " +
@@ -3202,8 +3194,8 @@ function onXREnded() {
   room.enabledFeatures = [];
   layout.floorY = 0;
   layout.obstacles = previewObstacles;
-  setLayout(new THREE.Vector3(0, 0, -1.35),
-    new THREE.Vector3(-1.95, 0, -3.775), new THREE.Vector3(1.95, 0, -3.775),
+  setLayout(new THREE.Vector3(0, 0, -0.55),
+    new THREE.Vector3(-1.95, 0, -3.735), new THREE.Vector3(1.95, 0, -3.735),
     { minX: -3.1, maxX: 3.1, minZ: -3.70, maxZ: 2.6 },
     [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 1)]);
   rebuildDebugStatic();
@@ -3277,13 +3269,50 @@ function roomExtentAhead(pos, fwd, right) {
   }
   return { depth: depth, width: Math.max(1.2, left + rght) };
 }
+/* Is the WHOLE portal inside the room? (px,pz) is a point on a wall /
+   boundary line and (inx,inz) the candidate inward normal; the dome
+   center sits 0.04m inside that line. Every part of the semicircle
+   footprint — diameter endpoints, arc, the spawn strip where raiders
+   appear, and the exit landing — must lie within the detected floor
+   outline. This is a hard test, not a scoring penalty: a wall segment
+   that lies outside the floor outline (or a normal pointing out of
+   the room) can never win, however close it is to the desired spot. */
+function portalFootprintClear(px, pz, inx, inz) {
+  if (!layout.floorPoly || layout.floorPoly.length < 3) return true;
+  var R = CFG.portalRadius, tx = -inz, tz = inx;
+  function inside(x, z, strict) {
+    if (pointInPoly(x, z, layout.floorPoly)) return true;
+    return !strict && polyEdgeDist(x, z, layout.floorPoly).d < 0.035;
+  }
+  // dome center and the spawn strip: strictly inside, no tolerance
+  if (!inside(px + inx * 0.04, pz + inz * 0.04, true)) return false;
+  for (var lat = -0.22; lat <= 0.221; lat += 0.11) {
+    if (!inside(px + inx * 0.13 + tx * lat, pz + inz * 0.13 + tz * lat, true)) return false;
+  }
+  // semicircle footprint: diameter endpoints + arc, sampled at two radii
+  for (var ai = -4; ai <= 4; ai++) {
+    var a = (ai / 4) * (Math.PI / 2);
+    var dx = inx * Math.cos(a) + tx * Math.sin(a);
+    var dz = inz * Math.cos(a) + tz * Math.sin(a);
+    if (!inside(px + dx * R * 0.55 + inx * 0.04, pz + dz * R * 0.55 + inz * 0.04, false)) return false;
+    if (!inside(px + dx * R + inx * 0.04, pz + dz * R + inz * 0.04, false)) return false;
+  }
+  // exit landing just past the dome perimeter
+  if (!inside(px + inx * (R + 0.38), pz + inz * (R + 0.38), false)) return false;
+  return true;
+}
 /* Snap a desired portal spot onto the nearest wall segment or floor
-   boundary edge: the dome center sits ON that boundary and the dome
-   opens into the room. Candidates are sampled along every edge and
-   scored by distance to the desired spot, with penalties for crowding
-   the hoard/player/other portal, furniture inside the dome, a blocked
-   exit, or spilling past a corner. Without detected geometry the
-   portal keeps its desired spot and faces the hoard. */
+   boundary edge: the dome's flat face sits just inside that boundary
+   and the dome opens into the room. Candidates are sampled along
+   every edge, in BOTH normal directions, and must pass
+   portalFootprintClear; survivors are scored by distance to the
+   desired spot, with penalties for crowding the hoard/player/other
+   portal or facing away from the hoard. Furniture inside the dome
+   demotes a candidate to the loose tier. If no boundary spot keeps
+   the whole portal in bounds, the portal instead stands fully inside
+   the room (center inset a full radius) facing the hoard — visible
+   and playable rather than outside the wall. Without any detected
+   geometry the portal keeps its desired spot and faces the hoard. */
 function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   var edges = [];
   var i, w;
@@ -3302,84 +3331,127 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     if (fbDir.lengthSq() < 0.0001) fbDir.set(0, 0, 1);
     return { pos: desired.clone(), dir: fbDir.normalize() };
   }
-  var ref = layout.floorPoly ? polyCentroid(layout.floorPoly)
-    : { x: (hoard.x + playerPos.x) / 2, z: (hoard.z + playerPos.z) / 2 };
   var R = CFG.portalRadius;
-  var best = null, bestScore = 1e9;
+  var best = null, bestScore = 1e9, bestLoose = null, bestLooseScore = 1e9;
   for (var e = 0; e < edges.length; e++) {
     var ed = edges[e];
     var ex = ed.bx - ed.ax, ez = ed.bz - ed.az;
     var len = Math.hypot(ex, ez);
     if (len < 0.05) continue;
     var tx = ex / len, tz = ez / len;
-    var nx = -tz, nz = tx;                    // candidate inward normal
     var steps = Math.max(1, Math.round(len / 0.09));
     for (var sIdx = 0; sIdx <= steps; sIdx++) {
       var t = sIdx / steps;
       var px = ed.ax + ex * t, pz = ed.az + ez * t;
-      var inx = nx, inz = nz;
-      if ((ref.x - px) * inx + (ref.z - pz) * inz < 0) { inx = -inx; inz = -inz; }
-      var score = Math.hypot(px - desired.x, pz - desired.z);
-      var dHoard = Math.hypot(px - hoard.x, pz - hoard.z);
-      if (dHoard < 1.15) score += (1.15 - dHoard) * 3;
-      var dPlayer = Math.hypot(px - playerPos.x, pz - playerPos.z);
-      if (dPlayer < 1.2) score += (1.2 - dPlayer) * 2.5;
-      if (otherPortal) {
-        var dOther = Math.hypot(px - otherPortal.x, pz - otherPortal.z);
-        if (dOther < 1.4) score += (1.4 - dOther) * 3;
-      }
-      // dome interior + exit must be clear of furniture
-      var probes = [
-        [px + inx * 0.20, pz + inz * 0.20],
-        [px + inx * 0.42 - inz * 0.30, pz + inz * 0.42 + inx * 0.30],
-        [px + inx * 0.42 + inz * 0.30, pz + inz * 0.42 - inx * 0.30],
-        [px + inx * (R + 0.34), pz + inz * (R + 0.34)]
-      ];
-      for (var q = 0; q < probes.length; q++) {
-        if (pointInObstacle(probes[q][0], probes[q][1], 0.03)) score += 2.5;
-      }
-      if (layout.floorPoly) {
-        // exit lands on the floor, and the dome doesn't spill past a corner
-        if (!pointInPoly(px + inx * (R + 0.30), pz + inz * (R + 0.30), layout.floorPoly)) score += 3;
-        if (!pointInPoly(px - inz * R * 0.85 + inx * 0.06,
-                         pz + inx * R * 0.85 + inz * 0.06, layout.floorPoly)) score += 1.2;
-        if (!pointInPoly(px + inz * R * 0.85 + inx * 0.06,
-                         pz - inx * R * 0.85 + inz * 0.06, layout.floorPoly)) score += 1.2;
-      }
-      if (score < bestScore) {
-        bestScore = score;
-        best = { pos: new THREE.Vector3(px, layout.floorY, pz),
-                 dir: new THREE.Vector3(inx, 0, inz) };
+      for (var signI = 0; signI < 2; signI++) {
+        var inx = -tz * (signI ? -1 : 1), inz = tx * (signI ? -1 : 1);
+        if (!portalFootprintClear(px, pz, inx, inz)) continue;
+        var score = Math.hypot(px - desired.x, pz - desired.z);
+        var dHoard = Math.hypot(px - hoard.x, pz - hoard.z);
+        if (dHoard < 1.15) score += (1.15 - dHoard) * 3;
+        var dPlayer = Math.hypot(px - playerPos.x, pz - playerPos.z);
+        if (dPlayer < 1.2) score += (1.2 - dPlayer) * 2.5;
+        if (otherPortal) {
+          var dOther = Math.hypot(px - otherPortal.x, pz - otherPortal.z);
+          if (dOther < 1.4) score += (1.4 - dOther) * 3;
+        }
+        if (inx * (hoard.x - px) + inz * (hoard.z - pz) < 0) score += 0.9;
+        // dome interior + exit clear of furniture?
+        var probes = [
+          [px + inx * 0.20, pz + inz * 0.20],
+          [px + inx * 0.42 - inz * 0.30, pz + inz * 0.42 + inx * 0.30],
+          [px + inx * 0.42 + inz * 0.30, pz + inz * 0.42 - inx * 0.30],
+          [px + inx * (R + 0.34), pz + inz * (R + 0.34)]
+        ];
+        var blocked = 0;
+        for (var q = 0; q < probes.length; q++) {
+          if (pointInObstacle(probes[q][0], probes[q][1], 0.03)) blocked++;
+        }
+        var cand = { pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
+                     dir: new THREE.Vector3(inx, 0, inz) };
+        if (!blocked && score < bestScore) { bestScore = score; best = cand; }
+        var looseScore = score + blocked * 2.5;
+        if (looseScore < bestLooseScore) { bestLooseScore = looseScore; bestLoose = cand; }
       }
     }
   }
+  if (best || bestLoose) return best || bestLoose;
+  // no boundary spot keeps the whole dome in bounds: stand it fully
+  // inside the room instead of outside the wall
+  var c = desired.clone();
+  clampPointToRoom(c, R + 0.06, 0.25);
+  var dir = new THREE.Vector3(hoard.x - c.x, 0, hoard.z - c.z);
+  if (dir.lengthSq() < 0.0001) dir.set(0, 0, 1);
+  c.y = layout.floorY;
+  return { pos: c, dir: dir.normalize() };
+}
+/* A table/desk between the player and the room-center spot, close to
+   where the (closer-to-player) hoard wants to be: the pile then sits
+   on the tabletop instead of the floor. */
+function findHoardTable(playerPos, centerSpot, desired) {
+  var best = null, bestScore = 1e9;
+  var sx = centerSpot.x - playerPos.x, sz = centerSpot.z - playerPos.z;
+  var len2 = sx * sx + sz * sz || 1e-9;
+  for (var i = 0; i < layout.obstacles.length; i++) {
+    var o = layout.obstacles[i];
+    var label = (o.label || "").toLowerCase();
+    if (label !== "table" && label !== "desk") continue;
+    var w = o.maxX - o.minX, d = o.maxZ - o.minZ;
+    if (o.top < 0.28 || o.top > 0.70 || w < 0.48 || d < 0.48 ||
+        Math.min(w, d) > 1.15) continue;   // center must stay reachable
+    var cx = clamp(desired.x, o.minX, o.maxX), cz = clamp(desired.z, o.minZ, o.maxZ);
+    var nearD = Math.hypot(desired.x - cx, desired.z - cz);
+    if (nearD > 0.30) continue;                    // pile spot must reach the top
+    var mx = (o.minX + o.maxX) / 2, mz = (o.minZ + o.maxZ) / 2;
+    if (Math.hypot(mx - desired.x, mz - desired.z) > 0.85) continue;
+    var t = ((mx - playerPos.x) * sx + (mz - playerPos.z) * sz) / len2;
+    if (t < 0.15 || t > 1.05) continue;            // between player and center
+    if (Math.hypot(mx - playerPos.x, mz - playerPos.z) < 0.65) continue;
+    var score = nearD + Math.abs(t - 0.55) * 0.5;
+    if (score < bestScore) { bestScore = score; best = o; }
+  }
   return best;
 }
-/* Hoard/portals sized to the detected room: distances scale with the
-   floor depth/width ahead of the player; the hoard is clamped inside
-   the floor outline and out of furniture, and each portal center is
-   snapped onto a wall/boundary with its dome opening into the room. */
+/* Hoard/portals sized to the detected room. The hoard no longer sits
+   at the room center: it goes between that center spot and the
+   player (about 55% of the way out from the player), on the floor —
+   or on a tabletop when a table stands in that zone. Portals snap
+   onto a wall/boundary with the whole dome inside the room. */
 function computeRoomLayout(pos, fwd) {
   var right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   var ext = roomExtentAhead(pos, fwd, right);
-  var hoardDist = clamp(ext.depth * 0.52, 1.05, 2.1);
-  var portalDist = clamp(ext.depth * 0.88, hoardDist + 0.55, 3.3);
+  var centerDist = clamp(ext.depth * 0.52, 1.05, 2.1);
+  var portalDist = clamp(ext.depth * 0.88, centerDist + 0.55, 3.3);
   if (ext.depth < 2.0) {           // small room: portals flank the hoard
-    hoardDist = clamp(ext.depth * 0.55, 0.85, 1.4);
-    portalDist = Math.max(hoardDist + 0.25, ext.depth - 0.55);
+    centerDist = clamp(ext.depth * 0.55, 0.85, 1.4);
+    portalDist = Math.max(centerDist + 0.25, ext.depth - 0.55);
   }
+  var hoardDist = clamp(centerDist * 0.55, 0.82, 1.35);
+  if (ext.depth < 1.6) hoardDist = clamp(ext.depth * 0.5, 0.65, 0.9);
   var lateral = clamp(ext.width * 0.34, 0.75, 1.85);
+  var centerSpot = pos.clone().addScaledVector(fwd, centerDist);
   var hoard = pos.clone().addScaledVector(fwd, hoardDist);
   var wantA = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, -lateral);
   var wantB = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, lateral);
-  refinePlacementPoint(hoard, 0.50, 0.58, pos, 1.15);
-  // portal centers go ON a wall/boundary (dome opens into the room);
-  // snap B with A known so the pair stays separated
+  var table = findHoardTable(pos, centerSpot, hoard);
+  var onTable = false;
+  if (table) {
+    // pile centered on the top, so raiders can reach it from any side
+    hoard.x = (table.minX + table.maxX) / 2;
+    hoard.z = (table.minZ + table.maxZ) / 2;
+    hoard.y = layout.floorY + table.top;
+    onTable = true;
+  } else {
+    refinePlacementPoint(hoard, 0.45, 0.30, pos, 0.72);
+    hoard.y = layout.floorY;
+  }
+  // portal domes attach to the inside of a wall/boundary, whole
+  // footprint in bounds; snap B with A known so the pair stays apart
   var snapA = snapPortalToBoundary(wantA, hoard, pos, null);
   var snapB = snapPortalToBoundary(wantB, hoard, pos, snapA.pos);
   var pA = snapA.pos, pB = snapB.pos;
   var dirs = [snapA.dir, snapB.dir];
-  hoard.y = pA.y = pB.y = layout.floorY;
+  pA.y = pB.y = layout.floorY;
   var bounds;
   if (room.floorBounds) {
     bounds = { minX: room.floorBounds.minX + 0.12, maxX: room.floorBounds.maxX - 0.12,
@@ -3392,7 +3464,8 @@ function computeRoomLayout(pos, fwd) {
       maxZ: Math.max(pos.z, hoard.z, pA.z, pB.z) + 1.2
     };
   }
-  return { hoard: hoard, pA: pA, pB: pB, dirs: dirs, bounds: bounds, depth: ext.depth, width: ext.width };
+  return { hoard: hoard, pA: pA, pB: pB, dirs: dirs, bounds: bounds,
+           depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable };
 }
 function placeXRLayout(force) {
   var xrCam = renderer.xr.getCamera();
@@ -3409,7 +3482,7 @@ function placeXRLayout(force) {
   xrState.fwd = fwd.clone();
   var placed = computeRoomLayout(pos, fwd);
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  hudSprite.position.set(placed.hoard.x, layout.floorY + 0.78, placed.hoard.z);
+  hudSprite.position.set(placed.hoard.x, placed.hoard.y + 0.72, placed.hoard.z);
   xrState.layoutPlaced = true;
   if (room.source === "waiting") {
     room.source = "fallback";
@@ -3417,7 +3490,8 @@ function placeXRLayout(force) {
       "Check Space Setup + room permission, then re-enter.";
   } else {
     room.note = "layout sized to room: depth " + fmtM(placed.depth) +
-      "m, width " + fmtM(placed.width) + "m ahead.";
+      "m, width " + fmtM(placed.width) + "m ahead; hoard " +
+      fmtM(placed.hoardDist) + "m ahead" + (placed.onTable ? " on a table." : " on the floor.");
   }
   rebuildDebugStatic();
   if (debugOn) drawDebugPanel();
@@ -3433,13 +3507,13 @@ function maybeReplaceLayout() {
   if (performance.now() - xrState.startedAtMs > 90000) return;
   var invalid = false;
   if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) invalid = true;
-  if (pointInObstacle(layout.hoard.x, layout.hoard.z, 0.30)) invalid = true;
+  if (layout.hoard.y <= layout.floorY + 0.08 &&
+      pointInObstacle(layout.hoard.x, layout.hoard.z, 0.30)) invalid = true;
   for (var pi2 = 0; pi2 < 2; pi2++) {
     var pp = layout.portals[pi2], pd = layout.portalDirs[pi2];
-    // portal center belongs ON the boundary: outside the floor outline
-    // is fine only while it hugs an edge; dome interior must be clear
-    if (layout.floorPoly && !pointInPoly(pp.x, pp.z, layout.floorPoly) &&
-        polyEdgeDist(pp.x, pp.z, layout.floorPoly).d > 0.06) invalid = true;
+    // the whole dome footprint must be inside the boundary (the stored
+    // center already sits 0.04m inside the wall line it attached to)
+    if (!portalFootprintClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z)) invalid = true;
     if (pointInObstacle(pp.x + pd.x * 0.30, pp.z + pd.z * 0.30, 0.10)) invalid = true;
   }
   if (!invalid && !(G.wave === 1 && activeUnits() < 6)) return;
@@ -3447,9 +3521,9 @@ function maybeReplaceLayout() {
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
     Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
     Math.hypot(placed.pB.x - layout.portals[1].x, placed.pB.z - layout.portals[1].z);
-  if (moved < 0.08 && !invalid) return;
+  if (moved < 0.08) return;   // re-placing the same layout gains nothing
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  hudSprite.position.set(placed.hoard.x, layout.floorY + 0.78, placed.hoard.z);
+  hudSprite.position.set(placed.hoard.x, placed.hoard.y + 0.72, placed.hoard.z);
   // hoard gold follows the pile; loose/stolen gold is untouched
   for (var i = 0; i < gold.length; i++) {
     if (gold[i].state === "hoard") {
@@ -4009,7 +4083,6 @@ function animate(nowMs, frame) {
       portals[p].pulse = Math.max(0, portals[p].pulse - dt * 1.6);
       portals[p].shieldMat.uniforms.uTime.value = G.time;
       portals[p].shieldMat.uniforms.uPulse.value = portals[p].pulse;
-      portals[p].discMat.uniforms.uTime.value = G.time;
       portals[p].ring.scale.setScalar(1 + portals[p].pulse * 0.05);
     }
     updateGuides(G.time);
