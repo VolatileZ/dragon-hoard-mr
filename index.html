@@ -82,11 +82,6 @@
     border-radius:9px; backdrop-filter: blur(4px); }
   #debugBtn[aria-pressed="true"] { background:rgba(14,90,110,.92); color:#ffffff;
     box-shadow:0 0 0 2px rgba(94,220,255,.45); }
-  #fpsMeter { position:fixed; z-index:60; right:12px;
-    top:max(env(safe-area-inset-top,0px),10px);
-    padding:4px 9px; font-size:12px; font-family:ui-monospace,Menlo,Consolas,monospace;
-    background:rgba(8,26,34,.72); border:1px solid rgba(94,220,255,.4); color:#c9f2ff;
-    border-radius:7px; pointer-events:none; }
   #debugPanel { position:fixed; z-index:59; left:12px;
     top:calc(max(env(safe-area-inset-top,0px),10px) + 46px);
     width:min(430px,calc(100vw - 24px)); max-height:62vh; overflow:auto; display:none;
@@ -107,7 +102,6 @@
 <canvas id="gl"></canvas>
 <button id="debugBtn" aria-pressed="false" title="Toggle room-geometry debug overlays (D)">Room debug: off</button>
 <div id="debugPanel" aria-live="polite"></div>
-<div id="fpsMeter" title="Frames per second">-- fps</div>
 
 <div class="hud" id="hud" style="display:none">
   <div class="plate" id="stats">
@@ -359,286 +353,6 @@ function setLayout(hoard, pA, pB, bounds, dirs) {
   }
   if (bounds) layout.bounds = bounds;
   positionLayoutProps();
-}
-
-
-/* ================================================================
-   OPTION 1 (experimental branch): raw room-mesh collision + steering.
-   Semantics propose, mesh disposes. A uniform-grid spatial index is
-   built over world-space room-mesh triangles (XRMesh global mesh
-   preferred; preview synthesizes triangles from furniture AABBs).
-   Rebuilds are throttled and only happen when geometry changes, so
-   placement/steering queries stay cheap per frame. When no mesh is
-   available every query returns "clear" and v0 behavior stands.
-   ================================================================ */
-var meshWorld = {
-  tris: null,          // Float32Array, 9 floats per triangle, world space
-  triCount: 0, grid: null, cell: 0.30, stamp: null, stampId: 0,
-  ready: false, source: "none", buildMs: 0, lastBuildMs: 0,
-  dirty: false, capped: false
-};
-function meshGridKey(ix, iy, iz) { return ix + "," + iy + "," + iz; }
-function buildMeshIndex(triArray, source) {
-  var t0 = (typeof performance !== "undefined" ? performance.now() : Date.now());
-  var triCount = Math.floor(triArray.length / 9);
-  var MAX_TRIS = 90000;
-  meshWorld.capped = triCount > MAX_TRIS;
-  if (meshWorld.capped) {
-    // stride-sample down: coarse room mesh loses little at this scale
-    var stride = Math.ceil(triCount / MAX_TRIS);
-    var kept = new Float32Array(Math.ceil(triCount / stride) * 9);
-    var w = 0;
-    for (var i = 0; i < triCount; i += stride) {
-      kept.set(triArray.subarray(i * 9, i * 9 + 9), w * 9); w++;
-    }
-    triArray = kept; triCount = w;
-  }
-  var grid = new Map(), cell = meshWorld.cell;
-  for (var t = 0; t < triCount; t++) {
-    var o = t * 9;
-    var minX = Math.min(triArray[o], triArray[o + 3], triArray[o + 6]);
-    var maxX = Math.max(triArray[o], triArray[o + 3], triArray[o + 6]);
-    var minY = Math.min(triArray[o + 1], triArray[o + 4], triArray[o + 7]);
-    var maxY = Math.max(triArray[o + 1], triArray[o + 4], triArray[o + 7]);
-    var minZ = Math.min(triArray[o + 2], triArray[o + 5], triArray[o + 8]);
-    var maxZ = Math.max(triArray[o + 2], triArray[o + 5], triArray[o + 8]);
-    var x0 = Math.floor(minX / cell), x1 = Math.floor(maxX / cell);
-    var y0 = Math.floor(minY / cell), y1 = Math.floor(maxY / cell);
-    var z0 = Math.floor(minZ / cell), z1 = Math.floor(maxZ / cell);
-    if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 512) continue; // huge tri
-    for (var ix = x0; ix <= x1; ix++)
-      for (var iy = y0; iy <= y1; iy++)
-        for (var iz = z0; iz <= z1; iz++) {
-          var k = meshGridKey(ix, iy, iz);
-          var arr = grid.get(k);
-          if (!arr) { arr = []; grid.set(k, arr); }
-          arr.push(t);
-        }
-  }
-  meshWorld.tris = triArray; meshWorld.triCount = triCount;
-  meshWorld.grid = grid; meshWorld.stamp = new Int32Array(triCount);
-  meshWorld.stampId = 0; meshWorld.ready = triCount > 0;
-  meshWorld.source = source || "mesh";
-  meshWorld.buildMs = Math.round(
-    (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0);
-  meshWorld.lastBuildMs = Date.now(); meshWorld.dirty = false;
-}
-function clearMeshIndex() {
-  meshWorld.tris = null; meshWorld.triCount = 0; meshWorld.grid = null;
-  meshWorld.ready = false; meshWorld.source = "none"; meshWorld.dirty = false;
-}
-/* candidate triangle indices near a segment (sampled grid walk, deduped) */
-function meshCandidatesAlong(ox, oy, oz, dx, dy, dz, maxDist, out) {
-  out.length = 0;
-  if (!meshWorld.ready) return out;
-  var cell = meshWorld.cell, sid = ++meshWorld.stampId;
-  var steps = Math.max(1, Math.ceil(maxDist / (cell * 0.6)));
-  for (var s = 0; s <= steps; s++) {
-    var t = (s / steps) * maxDist;
-    var ix = Math.floor((ox + dx * t) / cell);
-    var iy = Math.floor((oy + dy * t) / cell);
-    var iz = Math.floor((oz + dz * t) / cell);
-    for (var ax = -1; ax <= 1; ax++)
-      for (var ay = -1; ay <= 1; ay++)
-        for (var az = -1; az <= 1; az++) {
-          var arr = meshWorld.grid.get(meshGridKey(ix + ax, iy + ay, iz + az));
-          if (!arr) continue;
-          for (var i = 0; i < arr.length; i++) {
-            var ti = arr[i];
-            if (meshWorld.stamp[ti] !== sid) { meshWorld.stamp[ti] = sid; out.push(ti); }
-          }
-        }
-  }
-  return out;
-}
-var _meshCand = [];
-/* Moller-Trumbore ray vs indexed mesh. dir need not be normalized for
-   correctness of t in dir-units; callers pass normalized dirs.
-   Returns {dist, nx,ny,nz} or null. Double-sided (room mesh winding
-   is not trustworthy). */
-function meshRaycast(ox, oy, oz, dx, dy, dz, maxDist) {
-  if (!meshWorld.ready) return null;
-  var tris = meshWorld.tris, best = maxDist, bestN = null;
-  var cand = meshCandidatesAlong(ox, oy, oz, dx, dy, dz, maxDist, _meshCand);
-  for (var c = 0; c < cand.length; c++) {
-    var o = cand[c] * 9;
-    var ax = tris[o], ay = tris[o + 1], az = tris[o + 2];
-    var e1x = tris[o + 3] - ax, e1y = tris[o + 4] - ay, e1z = tris[o + 5] - az;
-    var e2x = tris[o + 6] - ax, e2y = tris[o + 7] - ay, e2z = tris[o + 8] - az;
-    var px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
-    var det = e1x * px + e1y * py + e1z * pz;
-    if (Math.abs(det) < 1e-9) continue;
-    var inv = 1 / det;
-    var tx = ox - ax, ty = oy - ay, tz = oz - az;
-    var u = (tx * px + ty * py + tz * pz) * inv;
-    if (u < -0.001 || u > 1.001) continue;
-    var qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
-    var v = (dx * qx + dy * qy + dz * qz) * inv;
-    if (v < -0.001 || u + v > 1.001) continue;
-    var t = (e2x * qx + e2y * qy + e2z * qz) * inv;
-    if (t > 0.001 && t < best) {
-      best = t;
-      var nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z,
-          nz = e1x * e2y - e1y * e2x;
-      var nl = Math.hypot(nx, ny, nz) || 1;
-      nx /= nl; ny /= nl; nz /= nl;
-      if (nx * dx + ny * dy + nz * dz > 0) { nx = -nx; ny = -ny; nz = -nz; }
-      bestN = { dist: best, nx: nx, ny: ny, nz: nz };
-    }
-  }
-  return bestN;
-}
-function meshSegmentClear(ax, ay, az, bx, by, bz, endClear) {
-  var dx = bx - ax, dy = by - ay, dz = bz - az;
-  var len = Math.hypot(dx, dy, dz);
-  if (len < 1e-6 || !meshWorld.ready) return true;
-  var hit = meshRaycast(ax, ay, az, dx / len, dy / len, dz / len, len);
-  if (!hit) return true;
-  var ec = endClear == null ? 0.05 : endClear;
-  return hit.dist <= ec || hit.dist >= len - ec;
-}
-/* Is a sphere volume free of mesh? (placement verification) */
-function meshVolumeClear(cx, cy, cz, r) {
-  if (!meshWorld.ready) return true;
-  var cand = meshCandidatesAlong(cx, cy, cz, 0, 1, 0, 0.01, _meshCand);
-  var tris = meshWorld.tris;
-  for (var c = 0; c < cand.length; c++) {
-    var o = cand[c] * 9;
-    var cp = closestPointTriangle(cx, cy, cz,
-      tris[o], tris[o + 1], tris[o + 2], tris[o + 3], tris[o + 4], tris[o + 5],
-      tris[o + 6], tris[o + 7], tris[o + 8]);
-    var d2 = (cp.x - cx) * (cp.x - cx) + (cp.y - cy) * (cp.y - cy) +
-             (cp.z - cz) * (cp.z - cz);
-    if (d2 < r * r) return false;
-  }
-  return true;
-}
-function closestPointTriangle(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz) {
-  var abx = bx - ax, aby = by - ay, abz = bz - az;
-  var acx = cx - ax, acy = cy - ay, acz = cz - az;
-  var apx = px - ax, apy = py - ay, apz = pz - az;
-  var d1 = abx * apx + aby * apy + abz * apz;
-  var d2 = acx * apx + acy * apy + acz * apz;
-  if (d1 <= 0 && d2 <= 0) return { x: ax, y: ay, z: az };
-  var bpx = px - bx, bpy = py - by, bpz = pz - bz;
-  var d3 = abx * bpx + aby * bpy + abz * bpz;
-  var d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) return { x: bx, y: by, z: bz };
-  var vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-    var v = d1 / (d1 - d3);
-    return { x: ax + abx * v, y: ay + aby * v, z: az + abz * v };
-  }
-  var cpx = px - cx, cpy = py - cy, cpz = pz - cz;
-  var d5 = abx * cpx + aby * cpy + abz * cpz;
-  var d6 = acx * cpx + acy * cpy + acz * cpz;
-  if (d6 >= 0 && d5 <= d6) return { x: cx, y: cy, z: cz };
-  var vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-    var w = d2 / (d2 - d6);
-    return { x: ax + acx * w, y: ay + acy * w, z: az + acz * w };
-  }
-  var va = d3 * d6 - d5 * d4;
-  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
-    var w2 = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-    return { x: bx + (cx - bx) * w2, y: by + (cy - by) * w2, z: bz + (cz - bz) * w2 };
-  }
-  var denom = 1 / (va + vb + vc);
-  var vv = vb * denom, ww = vc * denom;
-  return { x: ax + abx * vv + acx * ww, y: ay + aby * vv + acy * ww,
-           z: az + abz * vv + acz * ww };
-}
-/* Push a sphere (obj.x/y/z center, obj.vx/vy/vz optional) out of mesh.
-   Ignores near-horizontal surfaces below center (floor/ground is
-   handled by ground snap, so units can stand ON mesh). */
-function meshCollideSphere(obj, r, bounce) {
-  if (!meshWorld.ready) return false;
-  var cand = meshCandidatesAlong(obj.x, obj.y, obj.z, 0, 1, 0, 0.01, _meshCand);
-  var tris = meshWorld.tris, hit = false;
-  for (var iter = 0; iter < 2; iter++) {
-    var pushed = false;
-    for (var c = 0; c < cand.length; c++) {
-      var o = cand[c] * 9;
-      var cp = closestPointTriangle(obj.x, obj.y, obj.z,
-        tris[o], tris[o + 1], tris[o + 2], tris[o + 3], tris[o + 4], tris[o + 5],
-        tris[o + 6], tris[o + 7], tris[o + 8]);
-      var dx = obj.x - cp.x, dy = obj.y - cp.y, dz = obj.z - cp.z;
-      var d = Math.hypot(dx, dy, dz);
-      if (d >= r) continue;
-      if (d < 1e-6) { dx = 0; dy = 1; dz = 0; d = 1; }
-      var nx = dx / d, ny = dy / d, nz = dz / d;
-      if (ny > 0.65 && cp.y < obj.y - r * 0.35) continue;  // ground underfoot
-      var push = r - d;
-      obj.x += nx * push; obj.y += ny * push; obj.z += nz * push;
-      if (obj.vx !== undefined) {
-        var vn = obj.vx * nx + (obj.vy || 0) * ny + obj.vz * nz;
-        if (vn < 0) {
-          var k = bounce ? 1.35 : 1;
-          obj.vx -= k * vn * nx;
-          if (obj.vy !== undefined) obj.vy -= k * vn * ny;
-          obj.vz -= k * vn * nz;
-        }
-      }
-      hit = true; pushed = true;
-    }
-    if (!pushed) break;
-  }
-  return hit;
-}
-/* Highest mesh surface at/below fromY (downward ray). null if none. */
-function meshGroundY(x, z, fromY) {
-  if (!meshWorld.ready) return null;
-  var hit = meshRaycast(x, fromY, z, 0, -1, 0, 3.2);
-  if (!hit) return null;
-  return fromY - hit.dist;
-}
-/* Synthesize a preview mesh from furniture AABBs (+ floor quad) so
-   steering/collision are exercisable on desktop. */
-function buildPreviewMeshIndex() {
-  var tris = [];
-  function quad(a, b, c, d) { tris.push(a[0],a[1],a[2], b[0],b[1],b[2], c[0],c[1],c[2],
-                                     a[0],a[1],a[2], c[0],c[1],c[2], d[0],d[1],d[2]); }
-  function boxTris(o) {
-    var x0 = o.minX, x1 = o.maxX, z0 = o.minZ, z1 = o.maxZ;
-    var y0 = layout.floorY + (o.bottom || 0), y1 = layout.floorY + o.top;
-    quad([x0,y1,z0],[x1,y1,z0],[x1,y1,z1],[x0,y1,z1]);       // top
-    quad([x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]);       // front
-    quad([x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]);       // back
-    quad([x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]);       // left
-    quad([x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]);       // right
-  }
-  var obs = (typeof previewObstacles !== "undefined" && previewObstacles.length)
-    ? previewObstacles : layout.obstacles;
-  for (var i = 0; i < obs.length; i++) boxTris(obs[i]);
-  var b = layout.bounds, fy = layout.floorY;
-  quad([b.minX,fy,b.minZ],[b.maxX,fy,b.minZ],[b.maxX,fy,b.maxZ],[b.minX,fy,b.maxZ]);
-  buildMeshIndex(new Float32Array(tris), "preview-furniture");
-}
-/* Rebuild XR mesh index from records (throttled by caller).
-   Global mesh preferred (it already contains walls/furniture);
-   otherwise merge semantic meshes. World transforms baked in. */
-function rebuildXRMeshIndex() {
-  if (typeof room === "undefined" || !room.meshRecords) return;
-  var global = null, recs = [];
-  room.meshRecords.forEach(function (rec) {
-    if (!rec.worldVerts || !rec.indices) return;
-    if (rec.label === "global mesh") global = rec; else recs.push(rec);
-  });
-  var use = global ? [global] : recs;
-  if (!use.length) { if (meshWorld.source !== "preview-furniture") clearMeshIndex(); return; }
-  var total = 0;
-  use.forEach(function (r) { total += Math.floor(r.indices.length / 3); });
-  var out = new Float32Array(total * 9), w = 0;
-  use.forEach(function (r) {
-    var v = r.worldVerts, idx = r.indices;
-    for (var i = 0; i + 2 < idx.length; i += 3) {
-      for (var k = 0; k < 3; k++) {
-        var vi = idx[i + k] * 3;
-        out[w++] = v[vi]; out[w++] = v[vi + 1]; out[w++] = v[vi + 2];
-      }
-    }
-  });
-  buildMeshIndex(out, global ? "global mesh" : "semantic meshes");
 }
 
 /* ---------------- simulated living room (preview only) ---------------- */
@@ -991,7 +705,6 @@ function segmentCrossesWall(ax, az, bx, bz, yLow, yHigh, endClear) {
    sliced by a perpendicular wall (closet side), and raiders must be
    able to walk exit->hoard without crossing a wall. Hard test. */
 function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
-  if (!portalMeshClear(px, pz, inx, inz, playerPos)) return false;
   if (!layout.wallSegments.length) return true;
   var R = CFG.portalRadius, tx = -inz, tz = inx;
   var yLow = layout.floorY + 0.03, yHigh = layout.floorY + R;
@@ -1016,23 +729,6 @@ function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
       yLow, yHigh, 0.03)) return false;
   if (segmentCrossesWall(ex, ez, targets[2][0], targets[2][1],
       yLow, yHigh, 0.03)) return false;
-  return true;
-}
-/* Option 1: mesh verification of a portal candidate — dome volume
-   empty of raw mesh, sightlines from player clear in 3D. The flat
-   wall face itself is exempt (volume test starts inside the dome). */
-function portalMeshClear(px, pz, inx, inz, playerPos) {
-  if (!meshWorld.ready || meshWorld.source === "preview-furniture") return true;
-  var R = CFG.portalRadius;
-  var cx = px + inx * R * 0.55, cz = pz + inz * R * 0.55;
-  if (!meshVolumeClear(cx, layout.floorY + R * 0.45, cz, R * 0.42)) return false;
-  var eyeY = playerPos.y != null ? playerPos.y : layout.floorY + 1.55;
-  var pts = [[cx, cz], [px + inx * R * 0.95, pz + inz * R * 0.95],
-             [px + inx * (R + 0.31), pz + inz * (R + 0.31)]];
-  for (var i = 0; i < pts.length; i++) {
-    if (!meshSegmentClear(playerPos.x, eyeY, playerPos.z,
-        pts[i][0], layout.floorY + 0.22, pts[i][1], 0.10)) return false;
-  }
   return true;
 }
 /* Reflex (concave) vertices of the outline — the inside corners of a
@@ -1264,14 +960,6 @@ function collideCircleWithRoom(obj, radius, yBottom, yTop, bounce) {
       else { obj.z = o.maxZ + radius; if (obj.vz < 0) obj.vz = bounce ? -obj.vz * 0.35 : 0; }
       hit = true;
     }
-  }
-  // Option 1: raw-mesh sphere collision (center of the body span)
-  var _mc = { x: obj.x, y: (yBottom + yTop) / 2, z: obj.z,
-              vx: obj.vx, vy: obj.vy, vz: obj.vz };
-  if (meshCollideSphere(_mc, radius, bounce)) {
-    obj.x = _mc.x; obj.z = _mc.z;
-    if (obj.vx !== undefined) { obj.vx = _mc.vx; obj.vz = _mc.vz; }
-    hit = true;
   }
   return hit;
 }
@@ -1524,10 +1212,6 @@ function debugLines() {
       reflexWaypoints(layout.floorPoly).length + " concave corner(s)");
   }
   lines.push("walls: " + layout.wallSegments.length + " segments");
-  lines.push("mesh index: " + (meshWorld.ready
-    ? meshWorld.triCount + " tris (" + meshWorld.source + ", built " +
-      meshWorld.buildMs + "ms" + (meshWorld.capped ? ", capped" : "") + ")"
-    : "none (v0 fallback)"));
   lines.push("furniture colliders: " + layout.obstacles.length);
   for (var i = 0; i < layout.obstacles.length && i < 8; i++) {
     var o = layout.obstacles[i];
@@ -1583,55 +1267,6 @@ var debugPanelMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.50),
     depthTest: false, depthWrite: false }));
 debugPanelMesh.renderOrder = 40; debugPanelMesh.visible = false; debugPanelMesh.frustumCulled = false;
 scene.add(debugPanelMesh);
-/* FPS meter: always visible (preview DOM + head-locked MR twin),
-   outside debug mode, so performance is monitorable at a glance. */
-var fpsEl = document.getElementById("fpsMeter");
-var fpsCanvas = document.createElement("canvas");
-fpsCanvas.width = 256; fpsCanvas.height = 80;
-var fpsTex = new THREE.CanvasTexture(fpsCanvas);
-fpsTex.colorSpace = THREE.SRGBColorSpace;
-var fpsMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.20, 0.0625),
-  new THREE.MeshBasicMaterial({ map: fpsTex, transparent: true,
-    depthTest: false, depthWrite: false }));
-fpsMesh.renderOrder = 41; fpsMesh.visible = false; fpsMesh.frustumCulled = false;
-scene.add(fpsMesh);
-var fpsState = { frames: 0, accMs: 0, fps: 0, worstMs: 0 };
-function drawFpsMeter() {
-  var label = fpsState.fps ? Math.round(fpsState.fps) + " fps" : "-- fps";
-  if (fpsEl) fpsEl.textContent = label;
-  var g = fpsCanvas.getContext("2d");
-  g.clearRect(0, 0, 256, 80);
-  g.fillStyle = "rgba(8,26,34,0.72)";
-  g.beginPath(); g.roundRect(3, 3, 250, 74, 16); g.fill();
-  g.strokeStyle = "rgba(94,220,255,0.45)"; g.lineWidth = 3; g.stroke();
-  g.fillStyle = fpsState.fps >= 55 ? "#b6ffc9" :
-                fpsState.fps >= 30 ? "#ffe9a8" : "#ffb3a8";
-  g.font = "bold 40px ui-monospace, Menlo, Consolas, monospace";
-  g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText(label, 128, 42);
-  fpsTex.needsUpdate = true;
-}
-drawFpsMeter();
-function updateFpsMeter(dtMs) {
-  fpsState.frames++; fpsState.accMs += dtMs;
-  if (dtMs > fpsState.worstMs) fpsState.worstMs = dtMs;
-  if (fpsState.accMs >= 500) {
-    fpsState.fps = fpsState.frames * 1000 / fpsState.accMs;
-    fpsState.frames = 0; fpsState.accMs = 0; fpsState.worstMs = 0;
-    drawFpsMeter();
-  }
-  var inXR = typeof G !== "undefined" && G.inXR;
-  fpsMesh.visible = inXR;
-  if (fpsEl) fpsEl.style.display = inXR ? "none" : "block";
-  if (inXR) {
-    var xrCam = renderer.xr.getCamera();
-    xrCam.getWorldPosition(_dbgCamPos);
-    xrCam.getWorldQuaternion(_dbgCamQuat);
-    _dbgOff.set(0.52, 0.38, -1.30).applyQuaternion(_dbgCamQuat);
-    fpsMesh.position.copy(_dbgCamPos).add(_dbgOff);
-    fpsMesh.quaternion.copy(_dbgCamQuat);
-  }
-}
 function drawDebugButton() {
   var g = debugBtnCanvas.getContext("2d");
   g.clearRect(0, 0, 420, 104);
@@ -1672,35 +1307,8 @@ debugBtnEl.addEventListener("click", function () { toggleDebug(); });
 drawDebugButton();
 rebuildDebugStatic();
 var _dbgCamPos = new THREE.Vector3(), _dbgCamQuat = new THREE.Quaternion();
-/* Option 1 debug: steering probe rays (center probe per active unit) */
-var probeLineGeo = new THREE.BufferGeometry();
-probeLineGeo.setAttribute("position",
-  new THREE.BufferAttribute(new Float32Array(64 * 2 * 3), 3));
-var probeLines = new THREE.LineSegments(probeLineGeo,
-  new THREE.LineBasicMaterial({ color: 0xffe14d, transparent: true, opacity: 0.85,
-    depthTest: false }));
-probeLines.renderOrder = 30; probeLines.frustumCulled = false;
-probeLines.visible = false; scene.add(probeLines);
-function updateProbeDebug() {
-  probeLines.visible = debugOn;
-  if (!debugOn || typeof units === "undefined") return;
-  var arr = probeLineGeo.attributes.position.array, n = 0;
-  for (var i = 0; i < units.length && n < 64; i++) {
-    var u = units[i];
-    if (!u.active || !u.probeDx) continue;
-    var py = u.y + Math.min(u.h * 0.55, 0.14);
-    var len = u.probeHit ? u.probeHit : 0.34;
-    arr[n*6] = u.x; arr[n*6+1] = py; arr[n*6+2] = u.z;
-    arr[n*6+3] = u.x + u.probeDx * len; arr[n*6+4] = py;
-    arr[n*6+5] = u.z + u.probeDz * len;
-    n++;
-  }
-  probeLineGeo.setDrawRange(0, n * 2);
-  probeLineGeo.attributes.position.needsUpdate = true;
-}
 var _dbgOff = new THREE.Vector3();
 function positionDebugSprites() {
-  updateProbeDebug();
   var inXR = typeof G !== "undefined" && G.inXR;
   debugBtnMesh.visible = inXR;
   debugPanelMesh.visible = inXR && debugOn;
@@ -1873,13 +1481,6 @@ function positionHudOnWall(pos, fwd) {
       if (!segmentInsidePoly(pos.x, pos.z, c2x, c2z, layout.floorPoly, 0.04)) return false;
     }
     if (segmentCrossesWall(c1x, c1z, c2x, c2z, yLow, yHigh, 0.015)) return false;
-    // Option 1: whole panel sightlines must clear the raw mesh too
-    if (meshWorld.ready && meshWorld.source !== "preview-furniture") {
-      var eyeY = pos.y != null ? pos.y : layout.floorY + 1.55;
-      if (!meshSegmentClear(pos.x, eyeY, pos.z, c1x, y, c1z, 0.12)) return false;
-      if (!meshSegmentClear(pos.x, eyeY, pos.z, c2x, y, c2z, 0.12)) return false;
-      if (!meshSegmentClear(pos.x, eyeY, pos.z, cx, y, cz, 0.12)) return false;
-    }
     if (segmentCrossesWall(pos.x, pos.z, c1x, c1z, yLow, yHigh, 0.07)) return false;
     if (segmentCrossesWall(pos.x, pos.z, c2x, c2z, yLow, yHigh, 0.07)) return false;
     if (segmentCrossesWall(pos.x, pos.z, cx, cz, yLow, yHigh, 0.07)) return false;
@@ -2225,8 +1826,6 @@ scene.add(impactRing);
 var _rayTmp = new THREE.Vector3();
 function rayHitDistance(origin, dir, maxDist) {
   var best = maxDist;
-  var meshHit = meshRaycast(origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, maxDist);
-  if (meshHit && meshHit.dist > 0.02 && meshHit.dist < best) best = meshHit.dist;
   if (dir.y < -0.0001) {
     var t = (layout.floorY - origin.y) / dir.y;
     if (t > 0 && t < best) {
@@ -2640,8 +2239,6 @@ function recountGold() {
 }
 function groundYAt(x, z, fromY) {
   var gy = layout.floorY;
-  var mgy = meshGroundY(x, z, (fromY == null ? layout.floorY + 2.2 : fromY + 0.35));
-  if (mgy != null && mgy > gy && (fromY == null || mgy <= fromY + 0.36)) gy = mgy;
   for (var i = 0; i < layout.obstacles.length; i++) {
     var o = layout.obstacles[i];
     if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ) {
@@ -2992,58 +2589,6 @@ function steerToward(u, tx, tz, speed, dt) {
       var tangSign = Math.sign(dx * btx + dz * btz) || 1;
       dvx += btx * bPush * 0.5 * tangSign;
       dvz += btz * bPush * 0.5 * tangSign;
-    }
-  }
-  // Option 1 steering: staggered probe rays against raw mesh.
-  // Each unit probes ~5x/sec (offset by index); between probes the
-  // last deflection is reused. Probe at body height, deflect
-  // tangentially + slide; step-up handled by ground snap in
-  // integrateUnit (meshGroundY), drops by gravity there.
-  if (meshWorld.ready && u.state !== "attract" && u.state !== "staging") {
-    var probeDue = (G.time + (u.idx % 12) * 0.017) >= (u.nextProbeT || 0);
-    if (probeDue) {
-      u.nextProbeT = G.time + 0.20;
-      var pdx = dx / d, pdz = dz / d;
-      var probeLen = 0.34;
-      var py = u.y + Math.min(u.h * 0.55, 0.14);
-      var hitC = meshRaycast(u.x, py, u.z, pdx, 0, pdz, probeLen);
-      var hitL = meshRaycast(u.x, py, u.z,
-        pdx * 0.82 - pdz * 0.57, 0, pdz * 0.82 + pdx * 0.57, probeLen * 0.8);
-      var hitR = meshRaycast(u.x, py, u.z,
-        pdx * 0.82 + pdz * 0.57, 0, pdz * 0.82 - pdx * 0.57, probeLen * 0.8);
-      u.probeHit = hitC ? hitC.dist : 0;
-      u.probeL = hitL ? hitL.dist : 0; u.probeR = hitR ? hitR.dist : 0;
-      u.probeDx = pdx; u.probeDz = pdz;
-    }
-    if (u.probeHit) {
-      var pd = u.probeDx || (dx / d), pz2 = u.probeDz || (dz / d);
-      var urgency = clamp(1 - u.probeHit / 0.34, 0, 1);
-      // choose freer side; stable per-unit bias breaks symmetry
-      var side = (u.probeL || 0) > (u.probeR || 0) ? 1 :
-                 (u.probeR || 0) > (u.probeL || 0) ? -1 :
-                 ((u.idx % 2) ? 1 : -1);
-      if (u.avoidSide && G.time < (u.avoidUntil || 0)) side = u.avoidSide;
-      u.avoidSide = side; u.avoidUntil = G.time + 0.9;
-      var tangX = -pz2 * side, tangZ = pd * side;
-      dvx += tangX * sp * (0.9 + urgency * 1.5) - pd * sp * urgency * 0.55;
-      dvz += tangZ * sp * (0.9 + urgency * 1.5) - pz2 * sp * urgency * 0.55;
-    }
-    // stuck detection: wants to move, barely displaced -> sidestep
-    if (u.stuckCheckT == null || G.time >= u.stuckCheckT) {
-      var moved = Math.hypot(u.x - (u.stuckX || u.x), u.z - (u.stuckZ || u.z));
-      if (u.stuckCheckT != null && moved < 0.09 && d > 0.22 &&
-          u.state !== "stunned" && u.state !== "launched") {
-        u.avoidSide = -(u.avoidSide || ((u.idx % 2) ? 1 : -1));
-        u.avoidUntil = G.time + 1.1;
-        u.sidestepUntil = G.time + 0.55;
-        u.sidestepSide = u.avoidSide;
-      }
-      u.stuckX = u.x; u.stuckZ = u.z; u.stuckCheckT = G.time + 0.8;
-    }
-    if (u.sidestepUntil && G.time < u.sidestepUntil) {
-      var sdx = dx / d, sdz = dz / d;
-      dvx += -sdz * (u.sidestepSide || 1) * sp * 1.6;
-      dvz += sdx * (u.sidestepSide || 1) * sp * 1.6;
     }
   }
   var accel = 5.85;
@@ -4156,7 +3701,6 @@ function clearRoomRecords() {
     if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); }
   });
   room.planeRecords.clear(); room.meshRecords.clear();
-  clearMeshIndex();
   room.planeLabels = {}; room.meshLabels = {};
   room.floorPoly = null; room.floorBounds = null;
   xrState.hudWallDist = 0; xrState.hudAnchoredToGeometry = false;
@@ -4218,7 +3762,6 @@ function onXREnded() {
   room.enabledFeatures = [];
   layout.floorY = 0;
   layout.obstacles = previewObstacles;
-  buildPreviewMeshIndex();
   setLayout(new THREE.Vector3(0, 0, -0.55),
     new THREE.Vector3(-1.95, 0, -3.735), new THREE.Vector3(1.95, 0, -3.735),
     { minX: -3.1, maxX: 3.1, minZ: -3.70, maxZ: 2.6 },
@@ -4237,7 +3780,6 @@ function onXREnded() {
   spawnAttract();
 }
 var previewObstacles = layout.obstacles;
-buildPreviewMeshIndex();   // Option 1: preview steering/collision mesh
 
 function placementClear(x, z, inset, obstacleMargin) {
   if (layout.floorPoly && layout.floorPoly.length >= 3) {
@@ -4249,8 +3791,6 @@ function placementClear(x, z, inset, obstacleMargin) {
         z < b.minZ + inset * 0.4 || z > b.maxZ - inset * 0.4) return false;
   }
   if (pointInObstacle(x, z, obstacleMargin)) return false;
-  if (meshWorld.ready && meshWorld.source !== "preview-furniture" &&
-      !meshVolumeClear(x, layout.floorY + 0.16, z, Math.max(0.10, obstacleMargin))) return false;
   for (var i = 0; i < layout.wallSegments.length; i++) {
     var w = layout.wallSegments[i];
     if (distToSegment(x, z, w.ax, w.az, w.bx, w.bz).d < inset * 0.92) return false;
@@ -4871,15 +4411,6 @@ function processRoomMapping(frame) {
         rec.label = label;
         rec.aabb = { minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ };
         rec.lastChanged = mesh.lastChangedTime;
-        // Option 1: bake world-space vertices for the collision index
-        var wv = new Float32Array(verts.length);
-        for (var wi2 = 0; wi2 + 2 < verts.length; wi2 += 3) {
-          v.set(verts[wi2], verts[wi2 + 1], verts[wi2 + 2]).applyMatrix4(m);
-          wv[wi2] = v.x; wv[wi2 + 1] = v.y; wv[wi2 + 2] = v.z;
-        }
-        rec.worldVerts = wv;
-        rec.indices = idx;
-        meshWorld.dirty = true;
         changed = true;
       });
       room.meshRecords.forEach(function (rec, mesh) {
@@ -4899,10 +4430,6 @@ function processRoomMapping(frame) {
   if (changed && now - room.lastRebuildMs > 200) {
     room.lastRebuildMs = now;
     rebuildRoomModel();
-  }
-  if (meshWorld.dirty && now - (meshWorld.lastIndexMs || 0) > 600) {
-    meshWorld.lastIndexMs = now;
-    rebuildXRMeshIndex();
   }
   xrState.mappingNote = (xrState.planesSeen || xrState.meshesSeen)
     ? "Room geometry active: " + xrState.planesSeen + " planes, " +
@@ -5223,7 +4750,6 @@ function animate(nowMs, frame) {
     var dt = Math.min(0.05, dtMs / 1000);
     G.dtFrame = G.mode === "paused" ? 0 : dt;
     frameEma = frameEma * 0.94 + dtMs * 0.06;
-    updateFpsMeter(dtMs);
 
     // adaptive quality: protect frame rate on Quest / weaker GPUs
     qualityTimer += dt;
