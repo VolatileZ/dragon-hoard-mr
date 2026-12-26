@@ -643,6 +643,38 @@ function edgeInwardNormal(ax, az, bx, bz, poly) {
 function pointInPolyTol(x, z, poly, tol) {
   return pointInPoly(x, z, poly) || polyEdgeDist(x, z, poly).d < (tol || 0.03);
 }
+/* Simplify a detected floor outline for placement tests. Quest floor
+   polygons can carry 100+ points (subdivided edges, jitter); every
+   placement test is O(points) and portal snapping runs hundreds of
+   candidates, so a detailed outline made layout take ~0.5s on a
+   desktop CPU — seconds on the headset, repeated on every geometry
+   refinement, which froze MR startup ("no portals, nothing starts").
+   Drop points within tol of the line between their neighbours
+   (collinear/jitter points); real corners — closet notch included —
+   deviate far more than tol and survive. */
+function simplifyPoly(poly, tol) {
+  if (!poly || poly.length <= 8) return poly;
+  var pts = poly.slice();
+  var changed = true, guard = 0;
+  while (changed && pts.length > 6 && guard++ < 12) {
+    changed = false;
+    var out = [];
+    for (var i = 0; i < pts.length; i++) {
+      var prev = pts[(i + pts.length - 1) % pts.length];
+      var cur = pts[i];
+      var next = pts[(i + 1) % pts.length];
+      var nearPrev = Math.hypot(cur.x - prev.x, cur.z - prev.z) < 0.03;
+      var dev = distToSegment(cur.x, cur.z, prev.x, prev.z, next.x, next.z).d;
+      if ((nearPrev || dev < tol) && pts.length - (i - out.length) > 6) {
+        changed = true;   // drop cur
+      } else {
+        out.push(cur);
+      }
+    }
+    pts = out;
+  }
+  return pts.length >= 3 ? pts : poly;
+}
 /* Does the straight segment stay inside the (possibly concave) floor
    outline? Sampled, with a small tolerance for endpoints that sit on
    a boundary (portal centers). Used for portal route/visibility
@@ -650,7 +682,10 @@ function pointInPolyTol(x, z, poly, tol) {
 function segmentInsidePoly(ax, az, bx, bz, poly, tol) {
   if (!poly || poly.length < 3) return true;
   var len = Math.hypot(bx - ax, bz - az);
-  var n = Math.max(2, Math.ceil(len / 0.06));
+  // cap samples: portal snapping runs this hundreds of times, and a
+  // closet crossing is a long outside stretch (the wall-crossing test
+  // hard-checks the closet front itself), so ~0.1m sampling suffices
+  var n = clamp(Math.ceil(len / 0.09), 2, 28);
   for (var i = 0; i <= n; i++) {
     var t = i / n;
     if (!pointInPolyTol(ax + (bx - ax) * t, az + (bz - az) * t, poly, tol || 0.03)) {
@@ -1238,6 +1273,12 @@ function debugLines() {
     lines.push("status UI: " + (xrState.hudAnchoredToGeometry ? "on wall " : "floating ") +
       fmtM(xrState.hudWallDist) + "m ahead, " + fmtM(xrState.hudWidth || 0) +
       "m wide, whole panel " + (xrState.hudClear ? "clear" : "NOT clear"));
+  }
+  if (typeof G !== "undefined" && G.inXR && typeof xrState !== "undefined") {
+    lines.push("layout: " + (xrState.layoutPlaced
+      ? "placed" + (xrState.layoutProvisional ? " (provisional, awaiting geometry)" : "") +
+        " in " + (xrState.layoutMs || 0) + "ms, mode " + G.mode
+      : "waiting for room geometry…"));
   }
   if (room.note) lines.push(room.note);
   lines.push("legend: green=floor orange=wall cyan=table");
@@ -3904,7 +3945,8 @@ var xrState = {
   planesSeen: 0, meshesSeen: 0, floorFound: false, furnitureFound: 0,
   mappingNote: "", startedAtMs: 0, playerPos: null, fwd: null,
   hudWallDist: 0, hudAnchoredToGeometry: false, hudWidth: 0, hudClear: false,
-  centerSpot: null
+  centerSpot: null,
+  layoutSig: "", layoutProvisional: false, lastReplaceMs: 0, layoutMs: 0
 };
 function setXrStatus(msg) { xrStatusEl.textContent = msg; }
 function xrErrorText(err) {
@@ -4059,6 +4101,10 @@ function clearRoomRecords() {
 function onXRStarted() {
   G.inXR = true;
   xrState.layoutPlaced = false;
+  xrState.layoutSig = "";
+  xrState.layoutProvisional = false;
+  xrState.lastReplaceMs = 0;
+  xrState.layoutMs = 0;
   xrState.planesSeen = 0; xrState.meshesSeen = 0;
   xrState.floorFound = false; xrState.furnitureFound = 0;
   xrState.startedAtMs = performance.now();
@@ -4334,11 +4380,16 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         }
         // dome must open generally toward the player, not into a wall
         if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) continue;
-        if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) continue;
-        if (!portalFootprintClear(px, pz, inx, inz)) continue;
-        if (!portalRouteClear(px, pz, inx, inz, hoard, playerPos)) continue;
         var fullFace = endDist >= R * 0.92;
-        var score = Math.hypot(px - desired.x, pz - desired.z);
+        // Score BEFORE the hard tests and prune: every score term is
+        // >= 0, so distance-to-desired (+ src/face penalties) is a
+        // lower bound on the final score. A candidate that cannot beat
+        // the current best never needs its (expensive) footprint /
+        // route / sightline tests — this is what keeps snapping fast
+        // enough on the headset with detailed room geometry.
+        var distDesired = Math.hypot(px - desired.x, pz - desired.z);
+        if (distDesired + ed.src + (fullFace ? 0 : 0.55) >= bestScore) continue;
+        var score = distDesired;
         var dHoard = Math.hypot(px - hoard.x, pz - hoard.z);
         if (dHoard < 1.15) score += (1.15 - dHoard) * 3;
         var dPlayer = Math.hypot(px - playerPos.x, pz - playerPos.z);
@@ -4373,6 +4424,10 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         }
         var effScore = score + blocked * 2.5 + ed.src +
           (fullFace ? 0 : 0.55);
+        if (effScore >= bestScore) continue;
+        if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) continue;
+        if (!portalFootprintClear(px, pz, inx, inz)) continue;
+        if (!portalRouteClear(px, pz, inx, inz, hoard, playerPos)) continue;
         if (effScore < bestScore) {
           bestScore = effScore;
           best = {
@@ -4391,27 +4446,35 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   // outline could itself be inside the closet).
   var c = desired.clone();
   var searchBest = null, searchScore = 1e9;
+  // nearest-first offsets so a good spot is found early and the
+  // distance lower bound prunes the rest of the grid's hard tests
+  var offsets = [];
   for (var gx = -2.6; gx <= 2.61; gx += 0.13) {
-    for (var gz = -2.6; gz <= 2.61; gz += 0.13) {
-      var cx2 = desired.x + gx, cz2 = desired.z + gz;
-      var ddx = hoard.x - cx2, ddz = hoard.z - cz2;
-      var ddl = Math.hypot(ddx, ddz);
-      if (ddl < 0.9) continue;
-      ddx /= ddl; ddz /= ddl;
-      var bx2 = cx2 - ddx * 0.04, bz2 = cz2 - ddz * 0.04;
-      if (!portalFootprintClear(bx2, bz2, ddx, ddz)) continue;
-      if (!portalWallClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
-      if (!portalRouteClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
-      var sScore = Math.hypot(gx, gz);
-      if (otherPortal) {
-        var dO = Math.hypot(cx2 - otherPortal.x, cz2 - otherPortal.z);
-        if (dO < 1.4) sScore += (1.4 - dO) * 3;
-      }
-      if (sScore < searchScore) {
-        searchScore = sScore;
-        searchBest = { x: cx2, z: cz2, dx: ddx, dz: ddz };
-      }
+    for (var gz = -2.6; gz <= 2.61; gz += 0.13) offsets.push([gx, gz]);
+  }
+  offsets.sort(function (a, b) {
+    return (a[0] * a[0] + a[1] * a[1]) - (b[0] * b[0] + b[1] * b[1]);
+  });
+  for (var oi2 = 0; oi2 < offsets.length; oi2++) {
+    var gx2 = offsets[oi2][0], gz2 = offsets[oi2][1];
+    if (Math.hypot(gx2, gz2) >= searchScore) break;   // sorted: done
+    var cx2 = desired.x + gx2, cz2 = desired.z + gz2;
+    var ddx = hoard.x - cx2, ddz = hoard.z - cz2;
+    var ddl = Math.hypot(ddx, ddz);
+    if (ddl < 0.9) continue;
+    ddx /= ddl; ddz /= ddl;
+    var sScore = Math.hypot(gx2, gz2);
+    if (otherPortal) {
+      var dO = Math.hypot(cx2 - otherPortal.x, cz2 - otherPortal.z);
+      if (dO < 1.4) sScore += (1.4 - dO) * 3;
     }
+    if (sScore >= searchScore) continue;
+    var bx2 = cx2 - ddx * 0.04, bz2 = cz2 - ddz * 0.04;
+    if (!portalWallClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
+    if (!portalFootprintClear(bx2, bz2, ddx, ddz)) continue;
+    if (!portalRouteClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
+    searchScore = sScore;
+    searchBest = { x: cx2, z: cz2, dx: ddx, dz: ddz };
   }
   if (searchBest) {
     return { pos: new THREE.Vector3(searchBest.x, layout.floorY, searchBest.z),
@@ -4524,6 +4587,18 @@ function computeRoomLayout(pos, fwd) {
            centerSpot: centerSpot,
            depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable };
 }
+/* Coarse fingerprint of the room model the layout was placed
+   against. Geometry refinement that doesn't change this (the common
+   case: plane poses jittering by millimetres) must not trigger a
+   full layout recompute — that recompute-on-every-rebuild loop is
+   what froze MR startup. */
+function geometrySignature() {
+  var b = layout.bounds;
+  function r(v) { return Math.round(v / 0.05); }
+  return (layout.floorPoly ? layout.floorPoly.length : 0) + "|" +
+    layout.wallSegments.length + "|" + layout.obstacles.length + "|" +
+    r(b.minX) + "," + r(b.maxX) + "," + r(b.minZ) + "," + r(b.maxZ);
+}
 function placeXRLayout(force) {
   var xrCam = renderer.xr.getCamera();
   var pos = new THREE.Vector3(), quat = new THREE.Quaternion();
@@ -4537,16 +4612,46 @@ function placeXRLayout(force) {
   layout.floorY = room.floorBounds ? room.floorY : 0;
   xrState.playerPos = pos.clone();
   xrState.fwd = fwd.clone();
-  var placed = computeRoomLayout(pos, fwd);
+  var hasGeometry = !!(layout.floorPoly || layout.wallSegments.length ||
+    layout.obstacles.length);
+  var placed = null;
+  var t0 = performance.now();
+  try {
+    placed = computeRoomLayout(pos, fwd);
+  } catch (err) {
+    // Placement must never strand the player in empty passthrough:
+    // fall back to a pose-based layout ahead of the player.
+    if (window.console) console.error(err);
+    var right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    placed = {
+      hoard: pos.clone().addScaledVector(fwd, 1.0),
+      pA: pos.clone().addScaledVector(fwd, 2.6).addScaledVector(right, -1.1),
+      pB: pos.clone().addScaledVector(fwd, 2.6).addScaledVector(right, 1.1),
+      dirs: [fwd.clone().negate(), fwd.clone().negate()],
+      bounds: { minX: pos.x - 3, maxX: pos.x + 3, minZ: pos.z - 3, maxZ: pos.z + 3 },
+      centerSpot: pos.clone().addScaledVector(fwd, 1.7),
+      depth: 3.2, width: 4.4, hoardDist: 1.0, onTable: false
+    };
+    placed.hoard.y = placed.pA.y = placed.pB.y = layout.floorY;
+    room.note = "layout error (" + (err && err.message ? err.message : err) +
+      "); pose-based fallback layout.";
+  }
+  xrState.layoutMs = Math.round(performance.now() - t0);
   xrState.centerSpot = placed.centerSpot;
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  positionHudOnWall(pos, fwd);
+  try { positionHudOnWall(pos, fwd); } catch (err2) { /* HUD re-anchors later */ }
   xrState.layoutPlaced = true;
+  xrState.layoutSig = geometrySignature();
+  xrState.layoutProvisional = !hasGeometry;
+  xrState.lastReplaceMs = performance.now();
   if (room.source === "waiting") {
     room.source = "fallback";
-    room.note = "no room geometry received; pose-based layout (floor only). " +
-      "Check Space Setup + room permission, then re-enter.";
-  } else {
+    if (!room.note || room.note.indexOf("layout error") !== 0) {
+      room.note = "no room geometry yet; pose-based layout (floor only) so the " +
+        "game starts now — it re-places inside the real room if geometry " +
+        "arrives. Check Space Setup + room permission if it never does.";
+    }
+  } else if (!room.note || room.note.indexOf("layout error") !== 0) {
     room.note = "layout sized to room: depth " + fmtM(placed.depth) +
       "m, width " + fmtM(placed.width) + "m ahead; hoard " +
       fmtM(placed.hoardDist) + "m ahead" + (placed.onTable ? " on a table." : " on the floor.");
@@ -4557,11 +4662,21 @@ function placeXRLayout(force) {
   startGame();
 }
 /* Geometry can arrive/refine after placement (room capture, late
-   planes). Early in the session, re-place if the hoard/portals ended
-   up outside the floor or inside furniture, or the room model only
-   just appeared. */
+   planes). Re-place if the hoard/portals ended up outside the floor
+   or inside furniture, or a provisional (pose-only) layout can now
+   use the real room. Crucially, do NOT recompute on every geometry
+   rebuild: plane/mesh records update constantly while tracking
+   refines, and the old version ran the full placement search on
+   each rebuild during wave 1 — on the headset that starved
+   rendering for seconds at a time and staging raiders kept being
+   deactivated, so MR appeared frozen with nothing starting. Now:
+   same geometry signature + valid layout = no work; re-placement
+   is throttled; an unfixable layout doesn't retry until the room
+   model actually changes. */
 function maybeReplaceLayout() {
   if (!xrState.layoutPlaced || !xrState.playerPos) return;
+  var sig = geometrySignature();
+  var sigChanged = sig !== xrState.layoutSig;
   var invalid = false;
   if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) invalid = true;
   if (layout.hoard.y <= layout.floorY + 0.08 &&
@@ -4580,19 +4695,44 @@ function maybeReplaceLayout() {
           layout.hoard, xrState.playerPos)) invalid = true;
     if (pointInObstacle(pp.x + pd.x * CFG.portalRadius * 0.6, pp.z + pd.z * CFG.portalRadius * 0.6, 0.09)) invalid = true;
   }
-  // an invalid layout (portal outside / hidden behind the notch) is
-  // re-placed whenever refined geometry reveals it; merely
-  // opportunistic re-placement stays early-session only
-  var early = performance.now() - xrState.startedAtMs <= 90000;
-  if (!invalid && !(early && G.wave === 1 && activeUnits() < 6)) return;
-  var placed = computeRoomLayout(xrState.playerPos, xrState.fwd);
+  if (!invalid && !sigChanged) return;
+  var now = performance.now();
+  if (now - xrState.lastReplaceMs < 2000) return;   // throttle
+  if (!invalid && !xrState.layoutProvisional) {
+    // valid layout, geometry merely refined: only chase it early in
+    // wave 1 before the raid is underway; otherwise keep the layout
+    // the player is already fighting around
+    var early = now - xrState.startedAtMs <= 90000;
+    if (!(early && G.wave === 1 && activeUnits() < 6)) {
+      xrState.layoutSig = sig;
+      return;
+    }
+  }
+  xrState.lastReplaceMs = now;
+  var placed;
+  var t0 = performance.now();
+  try {
+    placed = computeRoomLayout(xrState.playerPos, xrState.fwd);
+  } catch (err) {
+    if (window.console) console.error(err);
+    xrState.layoutSig = sig;   // don't retry the same geometry
+    room.note = "layout re-place failed (" +
+      (err && err.message ? err.message : err) + "); keeping current layout.";
+    return;
+  }
+  xrState.layoutMs = Math.round(performance.now() - t0);
+  var movedA = Math.hypot(placed.pA.x - layout.portals[0].x,
+    placed.pA.z - layout.portals[0].z);
+  var movedB = Math.hypot(placed.pB.x - layout.portals[1].x,
+    placed.pB.z - layout.portals[1].z);
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
-    Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
-    Math.hypot(placed.pB.x - layout.portals[1].x, placed.pB.z - layout.portals[1].z);
-  if (moved < 0.08 && !invalid) return;   // same layout: nothing gained
+    movedA + movedB;
+  xrState.layoutSig = sig;
+  xrState.layoutProvisional = false;
+  if (moved < 0.08) return;   // same layout (or unfixable): stop retrying
   xrState.centerSpot = placed.centerSpot;
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  positionHudOnWall(xrState.playerPos, xrState.fwd);
+  try { positionHudOnWall(xrState.playerPos, xrState.fwd); } catch (err2) { /* re-anchors later */ }
   // hoard gold follows the pile; loose/stolen gold is untouched
   for (var i = 0; i < gold.length; i++) {
     if (gold[i].state === "hoard") {
@@ -4600,9 +4740,11 @@ function maybeReplaceLayout() {
       gold[i].x = spot.x; gold[i].z = spot.z; gold[i].y = spot.y;
     }
   }
-  // staging raiders were inside the old portal positions
+  // staging raiders were inside the old portal positions — only
+  // clear them if their portal actually jumped
   for (var u = 0; u < units.length; u++) {
-    if (units[u].active && (units[u].state === "staging" || units[u].state === "emerge")) {
+    if (units[u].active && (units[u].state === "staging" || units[u].state === "emerge") &&
+        (units[u].spawnPortal === 0 ? movedA : movedB) > 0.35) {
       deactivateUnit(units[u]);
     }
   }
@@ -4829,7 +4971,7 @@ function rebuildRoomModel() {
       var first = cleanPoly[0], lastPt = cleanPoly[cleanPoly.length - 1];
       if (Math.hypot(first.x - lastPt.x, first.z - lastPt.z) <= 0.01) cleanPoly.pop();
     }
-    room.floorPoly = cleanPoly.length >= 3 ? cleanPoly : rawPoly;
+    room.floorPoly = simplifyPoly(cleanPoly.length >= 3 ? cleanPoly : rawPoly, 0.02);
     room.floorY = clamp(floorRec.center.y, -0.35, 0.35);
     room.floorBounds = { minX: floorRec.aabb.minX, maxX: floorRec.aabb.maxX,
                          minZ: floorRec.aabb.minZ, maxZ: floorRec.aabb.maxZ };
@@ -5132,11 +5274,24 @@ function animate(nowMs, frame) {
         clamp(G.breath / CFG.breathMax * 100, 0, 100) + "%";
     }
 
-    if (G.inXR && frame) processRoomMapping(frame);
+    // Room mapping / layout placement are isolated: a throw here must
+    // never skip rendering (that presented as empty passthrough with
+    // no portals and nothing starting, repeated every frame).
+    try {
+      if (G.inXR && frame) processRoomMapping(frame);
+    } catch (mapErr) {
+      if (window.console) console.error(mapErr);
+      room.note = "room mapping error: " +
+        (mapErr && mapErr.message ? mapErr.message : mapErr);
+    }
     if (G.inXR && !xrState.layoutPlaced) {
       // Give plane/mesh detection a moment to report the room before
       // placing the hoard/portals, so placement honors real walls and
-      // furniture instead of a pose-only guess. Trigger skips the wait.
+      // furniture instead of a pose-only guess. Trigger skips the
+      // wait. The wait is short and bounded: if geometry hasn't
+      // arrived in ~2.5s the game starts on a provisional pose layout
+      // and re-places inside the real room when geometry shows up —
+      // never a long dead wait in empty passthrough.
       xrFramesWaited++;
       var xrCam = renderer.xr.getCamera();
       var cp = new THREE.Vector3();
@@ -5148,22 +5303,24 @@ function animate(nowMs, frame) {
       // Prefer placing against the real floor outline AND the wall
       // segments (which trace the closet even when the outline spans
       // it) over placing early against partial geometry
-      if (poseReady && hasFloor && waitedMs > 1000 &&
-          (layout.wallSegments.length > 0 || waitedMs > 3000)) {
+      if (poseReady && hasFloor && waitedMs > 800 &&
+          (layout.wallSegments.length > 0 || waitedMs > 2500)) {
         placeXRLayout(false);
-      } else if (poseReady && hasGeometry && waitedMs > 4000) {
+      } else if (poseReady && hasGeometry && waitedMs > 3000) {
         placeXRLayout(false);
-      } else if (poseReady && !hasGeometry && waitedMs > 3500 &&
+      } else if (poseReady && !hasGeometry && waitedMs > 1200 &&
                  !room.captureRequested && xrState.session &&
                  typeof xrState.session.initiateRoomCapture === "function") {
         // No Space Setup data: ask the headset to run room capture
-        // (Meta extension, once per session), then keep waiting for it.
+        // (Meta extension, once per session). Don't block the game
+        // on it — the provisional layout below starts play, and
+        // maybeReplaceLayout moves it into the real room on arrival.
         room.captureRequested = true;
         room.note = "no room geometry yet; requested Space Setup room capture…";
         try { xrState.session.initiateRoomCapture(); } catch (e) { /* unsupported */ }
         if (debugOn) drawDebugPanel();
-      } else if (poseReady && waitedMs > (room.captureRequested ? 30000 : 5000)) {
-        placeXRLayout(false);   // fallback: floor-only pose layout
+      } else if (poseReady && waitedMs > 2500) {
+        placeXRLayout(false);   // provisional: floor-only pose layout
       }
     }
     positionDebugSprites();
@@ -5235,6 +5392,9 @@ function animate(nowMs, frame) {
       b.textContent = "Render error: " + (err && err.message ? err.message : err);
     }
     if (window.console) console.error(err);
+    // Still present a frame: in XR a skipped render is empty
+    // passthrough, and a persistent sim error must not blank the game.
+    try { renderer.render(scene, camera); } catch (err2) { /* give up this frame */ }
   }
 }
 
@@ -5254,6 +5414,8 @@ window.__dragonRoomDebug = {
   hudMesh: hudMesh, CFG: CFG, TYPES: TYPES,
   endPanelMesh: endPanelMesh, showEndPanel: showEndPanel,
   scorchMarks: scorchMarks, spawnScorch: spawnScorch, startDeath: startDeath,
+  simplifyPoly: simplifyPoly, geometrySignature: geometrySignature,
+  maybeReplaceLayout: maybeReplaceLayout, placeXRLayout: placeXRLayout,
   get debugOn() { return debugOn; }
 };
 
