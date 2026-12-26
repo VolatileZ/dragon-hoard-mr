@@ -96,12 +96,25 @@
     #xrStatus { font-size:11.5px; margin-top:8px; }
     .btnRow { margin-top:10px; } button { min-height:42px; padding:9px 14px; font-size:14px; }
   }
+
+  #dhLog { position:fixed; z-index:58; left:12px; bottom:12px; width:min(560px,92vw);
+    max-height:34vh; overflow:hidden; background:rgba(4,18,24,.88);
+    border:1px solid rgba(94,220,255,.55); border-radius:10px; padding:8px 10px;
+    font:11px/1.45 ui-monospace,Menlo,Consolas,monospace; color:#c9f2ff;
+    white-space:pre-wrap; pointer-events:none; }
+  #dhLog b { color:#ffe14d; }
+  #dhFps { position:fixed; z-index:58; right:12px; top:12px;
+    background:rgba(4,18,24,.88); border:1px solid rgba(94,220,255,.55);
+    border-radius:10px; padding:6px 10px; color:#c9f2ff;
+    font:700 13px ui-monospace,Menlo,Consolas,monospace; pointer-events:none; }
 </style>
 </head>
 <body>
 <canvas id="gl"></canvas>
 <button id="debugBtn" aria-pressed="false" title="Toggle room-geometry debug overlays (D)">Room debug: off</button>
 <div id="debugPanel" aria-live="polite"></div>
+<div id="dhFps">-- fps</div>
+<div id="dhLog"><b>[DH] debug build</b> log…</div>
 
 <div class="hud" id="hud" style="display:none">
   <div class="plate" id="stats">
@@ -179,6 +192,66 @@ window.addEventListener("error", function (e) {
   b.textContent = "Something went wrong: " + (e.message || e.type) +
     "\nTry reloading. On Quest, use the Quest Browser.";
 });
+
+/* ===== DH DEBUG BUILD instrumentation (on top of v0) =====
+   Verbose [DH] console logging + on-screen log (DOM in preview,
+   head-locked panel in MR), portal beacons through walls, geometry
+   sanity visuals, error overlay, FPS/frame breakdown. Gameplay is
+   unchanged except: if portal placement finds NO valid candidate,
+   emergency portals are placed at visible bounds-relative spots
+   (loudly logged) instead of silently hiding in a wall. */
+var DH = {
+  t0: (typeof performance !== "undefined" ? performance.now() : Date.now()),
+  logs: [], errors: [], dirty: true, throttle: {},
+  stats: { layoutCount: 0, layoutMs: 0, layoutMaxMs: 0, rebuildCount: 0,
+           geometryEvents: 0, fallbackCount: 0, emergencyCount: 0,
+           frames: 0, worstFrameMs: 0 },
+  lastSnap: null, lastLayoutSig: "", lastRoomSig: "", fallbackFired: false
+};
+function dhNow() { return (typeof performance !== "undefined" ? performance.now() : Date.now()); }
+function dhStamp() { return ((dhNow() - DH.t0) / 1000).toFixed(1) + "s"; }
+function dhVec(v) {
+  if (!v) return "null";
+  return "(" + v.x.toFixed(2) + "," + (v.y || 0).toFixed(2) + "," + v.z.toFixed(2) + ")";
+}
+function dhLog(msg) {
+  var line = "[" + dhStamp() + "] " + msg;
+  DH.logs.push(line);
+  if (DH.logs.length > 300) DH.logs.splice(0, DH.logs.length - 300);
+  DH.dirty = true;
+  if (window.console) console.log("[DH] " + line);
+  var el = document.getElementById("dhLog");
+  if (el) el.textContent = "[DH] debug log (newest last)\n" +
+    DH.logs.slice(-14).join("\n");
+}
+function dhLogThrottled(key, ms, msg) {
+  var now = dhNow();
+  if (DH.throttle[key] && now - DH.throttle[key] < ms) return;
+  DH.throttle[key] = now;
+  dhLog(msg);
+}
+function dhErr(where, err) {
+  var msg = where + ": " + (err && err.message ? err.message : String(err));
+  DH.errors.push("[" + dhStamp() + "] " + msg);
+  if (DH.errors.length > 20) DH.errors.shift();
+  DH.dirty = true;
+  if (window.console) console.error("[DH] ERROR " + msg, err && err.stack ? err.stack : "");
+  dhLog("ERROR " + msg + (err && err.stack ? " | " +
+    String(err.stack).split("\n").slice(0, 3).join(" <- ") : ""));
+  var b = document.getElementById("errBox");
+  if (b) { b.style.display = "block"; b.textContent = "[DH] " + msg; }
+}
+window.addEventListener("error", function (e) {
+  dhErr("window.onerror", e.error || e.message || e.type);
+});
+window.addEventListener("unhandledrejection", function (e) {
+  dhErr("unhandledrejection", e.reason || "unknown rejection");
+});
+dhLog("debug build booted; ua=" + (navigator.userAgent || "?").slice(0, 90));
+dhLog("WebXR: " + (navigator.xr ? "navigator.xr present" : "NO navigator.xr") +
+      "; embedded=" + (function(){ try { return window.self !== window.top; }
+                                 catch (e) { return true; } })());
+
 
 /* ---------------- utils ---------------- */
 var clamp = function (v, a, b) { return v < a ? a : (v > b ? b : v); };
@@ -1237,6 +1310,20 @@ function debugLines() {
       fmtM(xrState.hudWallDist) + "m ahead, " + fmtM(xrState.hudWidth || 0) +
       "m wide, whole panel " + (xrState.hudClear ? "clear" : "NOT clear"));
   }
+  lines.push("[DH] fps/layout: " + DH.stats.layoutCount + " layouts, last " +
+    DH.stats.layoutMs.toFixed(1) + "ms max " + DH.stats.layoutMaxMs.toFixed(1) +
+    "ms; rebuilds " + DH.stats.rebuildCount + "; errors " + DH.errors.length);
+  lines.push("[DH] fallbacks: " + DH.stats.fallbackCount + " emergency: " +
+    DH.stats.emergencyCount + (DH.fallbackFired ? "  <-- FALLBACK FIRED" : ""));
+  if (DH.lastSnap) lines.push("[DH] last portal snap: " + DH.lastSnap);
+  if (typeof xrState !== "undefined" && xrState.playerPos) {
+    var dhInside = layout.floorPoly && layout.floorPoly.length >= 3
+      ? pointInPoly(xrState.playerPos.x, xrState.playerPos.z, layout.floorPoly)
+      : null;
+    lines.push("[DH] player " + dhVec(xrState.playerPos) + " floorY=" +
+      fmtM(layout.floorY) + " insideFloor=" +
+      (dhInside === null ? "no-outline" : dhInside ? "YES" : "NO <-- OUTSIDE"));
+  }
   if (room.note) lines.push(room.note);
   lines.push("legend: green=floor orange=wall cyan=table");
   lines.push("magenta=couch/chair yellow=door/window");
@@ -1358,6 +1445,234 @@ function debugButtonHit(origin, dir) {
   var up = new THREE.Vector3(0, 1, 0).applyQuaternion(_dbgCamQuat);
   return Math.abs(_dbgHit.dot(right)) <= 0.21 && Math.abs(_dbgHit.dot(up)) <= 0.065;
 }
+
+
+/* ===== DH debug visuals: beacons, log/FPS/error panels, sanity ===== */
+var dhBeaconGroup = new THREE.Group(); scene.add(dhBeaconGroup);
+var dhPanelGroup = new THREE.Group(); scene.add(dhPanelGroup);
+function dhLabelSprite(text, colorCss) {
+  var c = document.createElement("canvas"); c.width = 512; c.height = 128;
+  var tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  var spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true,
+    depthTest: false, depthWrite: false }));
+  spr.scale.set(0.72, 0.18, 1); spr.renderOrder = 65; spr.frustumCulled = false;
+  spr.userData = { canvas: c, tex: tex, text: text, color: colorCss };
+  dhDrawLabel(spr, text);
+  return spr;
+}
+function dhDrawLabel(spr, text) {
+  var c = spr.userData.canvas, g = c.getContext("2d");
+  g.clearRect(0, 0, 512, 128);
+  g.fillStyle = "rgba(0,0,0,0.62)";
+  g.beginPath(); g.roundRect(6, 18, 500, 92, 18); g.fill();
+  g.strokeStyle = spr.userData.color; g.lineWidth = 5; g.stroke();
+  g.fillStyle = "#ffffff"; g.font = "bold 44px sans-serif";
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(text, 256, 66);
+  spr.userData.tex.needsUpdate = true;
+}
+function dhBeacon(name, color, colorCss) {
+  var grp = new THREE.Group();
+  var beam = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 3.2, 10, 1, true),
+    new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.55,
+      depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  beam.position.y = 1.6; beam.renderOrder = 60; beam.frustumCulled = false;
+  grp.add(beam);
+  var ball = new THREE.Mesh(new THREE.SphereGeometry(0.09, 14, 10),
+    new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.9,
+      depthTest: false, depthWrite: false }));
+  ball.position.y = 0.55; ball.renderOrder = 61; ball.frustumCulled = false;
+  grp.add(ball);
+  var ring = new THREE.Mesh(new THREE.RingGeometry(0.30, 0.38, 40),
+    new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.85,
+      depthTest: false, depthWrite: false, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03;
+  ring.renderOrder = 60; ring.frustumCulled = false;
+  grp.add(ring);
+  var label = dhLabelSprite(name, colorCss);
+  label.position.y = 1.25; grp.add(label);
+  grp.userData = { name: name, beam: beam, ball: ball, ring: ring, label: label };
+  dhBeaconGroup.add(grp);
+  return grp;
+}
+var dhBeacons = {
+  portalA: dhBeacon("PORTAL A", 0x37c8e8, "#37c8e8"),
+  portalB: dhBeacon("PORTAL B", 0xb46ae8, "#b46ae8"),
+  hoard: dhBeacon("HOARD", 0xffd34d, "#ffd34d"),
+  player: dhBeacon("PLAYER", 0xffffff, "#ffffff"),
+  origin: dhBeacon("ORIGIN 0,0", 0xff4dd2, "#ff4dd2")
+};
+/* origin axes (X red, Z blue) at world 0,0,0 */
+(function dhAxes() {
+  function axis(to, color) {
+    var geo = new THREE.BufferGeometry().setFromPoints(
+      [new THREE.Vector3(0, 0.02, 0), to]);
+    var line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: color,
+      transparent: true, opacity: 0.9, depthTest: false }));
+    line.renderOrder = 60; line.frustumCulled = false;
+    dhBeaconGroup.add(line);
+  }
+  axis(new THREE.Vector3(1, 0.02, 0), 0xff4444);
+  axis(new THREE.Vector3(0, 0.02, 1), 0x4488ff);
+  axis(new THREE.Vector3(0, 1, 0), 0x44ff88);
+})();
+/* head-locked panels: log (toggle w/ debug), FPS + errors (always) */
+function dhPanel(wPx, hPx, wM, hM) {
+  var c = document.createElement("canvas"); c.width = wPx; c.height = hPx;
+  var tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  var mesh = new THREE.Mesh(new THREE.PlaneGeometry(wM, hM),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true,
+      depthTest: false, depthWrite: false }));
+  mesh.renderOrder = 70; mesh.frustumCulled = false; mesh.visible = false;
+  dhPanelGroup.add(mesh);
+  return { canvas: c, tex: tex, mesh: mesh };
+}
+var dhLogPanel = dhPanel(1024, 640, 0.92, 0.575);
+var dhFpsPanel = dhPanel(640, 160, 0.46, 0.115);
+var dhErrPanel = dhPanel(1024, 256, 0.92, 0.23);
+function dhDrawLogPanel() {
+  var g = dhLogPanel.canvas.getContext("2d");
+  g.clearRect(0, 0, 1024, 640);
+  g.fillStyle = "rgba(4,18,24,0.92)";
+  g.beginPath(); g.roundRect(4, 4, 1016, 632, 20); g.fill();
+  g.strokeStyle = "rgba(94,220,255,0.8)"; g.lineWidth = 3; g.stroke();
+  g.fillStyle = "#ffe14d"; g.font = "bold 30px ui-monospace, monospace";
+  g.textAlign = "left"; g.textBaseline = "top";
+  g.fillText("[DH] LOG  (squeeze / Room debug toggles)", 24, 16);
+  g.font = "25px ui-monospace, monospace"; g.fillStyle = "#c9f2ff";
+  var lines = DH.logs.slice(-12);
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i];
+    g.fillStyle = t.indexOf("ERROR") >= 0 || t.indexOf("FALLBACK") >= 0 ||
+                  t.indexOf("EMERGENCY") >= 0 ? "#ff9a8a" : "#c9f2ff";
+    g.fillText(t.slice(0, 62), 24, 58 + i * 47);
+  }
+  dhLogPanel.tex.needsUpdate = true;
+}
+function dhDrawFpsPanel(fps, frameMs) {
+  var g = dhFpsPanel.canvas.getContext("2d");
+  g.clearRect(0, 0, 640, 160);
+  g.fillStyle = "rgba(4,18,24,0.90)";
+  g.beginPath(); g.roundRect(4, 4, 632, 152, 18); g.fill();
+  g.strokeStyle = fps >= 55 ? "rgba(80,255,150,0.9)" :
+                  fps >= 30 ? "rgba(255,200,80,0.9)" : "rgba(255,90,80,0.95)";
+  g.lineWidth = 4; g.stroke();
+  g.fillStyle = "#ffffff"; g.font = "bold 52px ui-monospace, monospace";
+  g.textAlign = "left"; g.textBaseline = "top";
+  g.fillText(fps + " fps  " + frameMs.toFixed(1) + "ms", 24, 14);
+  g.font = "27px ui-monospace, monospace"; g.fillStyle = "#c9f2ff";
+  g.fillText("layout " + DH.stats.layoutMs.toFixed(0) + "ms x" +
+    DH.stats.layoutCount + "  rebuilds " + DH.stats.rebuildCount +
+    "  err " + DH.errors.length, 24, 84);
+  dhFpsPanel.tex.needsUpdate = true;
+  var el = document.getElementById("dhFps");
+  if (el) el.textContent = fps + " fps · " + frameMs.toFixed(1) + " ms · layout " +
+    DH.stats.layoutMs.toFixed(0) + "ms · rebuilds " + DH.stats.rebuildCount +
+    " · err " + DH.errors.length;
+}
+function dhDrawErrPanel() {
+  var g = dhErrPanel.canvas.getContext("2d");
+  g.clearRect(0, 0, 1024, 256);
+  g.fillStyle = "rgba(60,8,8,0.94)";
+  g.beginPath(); g.roundRect(4, 4, 1016, 248, 20); g.fill();
+  g.strokeStyle = "#ff5544"; g.lineWidth = 5; g.stroke();
+  g.fillStyle = "#ffd9d4"; g.font = "bold 32px ui-monospace, monospace";
+  g.textAlign = "left"; g.textBaseline = "top";
+  g.fillText("[DH] ERRORS (" + DH.errors.length + ")", 24, 14);
+  g.font = "26px ui-monospace, monospace";
+  var lines = DH.errors.slice(-4);
+  for (var i = 0; i < lines.length; i++)
+    g.fillText(lines[i].slice(0, 64), 24, 58 + i * 46);
+  dhErrPanel.tex.needsUpdate = true;
+}
+var _dhCamPos = new THREE.Vector3(), _dhCamQuat = new THREE.Quaternion();
+var _dhOff = new THREE.Vector3(), dhPanelTimer = 0, dhLabelTimer = 0;
+function dhPlacePanel(panel, ox, oy, oz) {
+  _dhOff.set(ox, oy, oz).applyQuaternion(_dhCamQuat);
+  panel.mesh.position.copy(_dhCamPos).add(_dhOff);
+  panel.mesh.quaternion.copy(_dhCamQuat);
+}
+function dhUpdate(dt, frameEmaMs) {
+  var inXR = typeof G !== "undefined" && G.inXR;
+  dhBeaconGroup.visible = debugOn;
+  var t = dhNow() / 1000;
+  var pulse = 0.75 + 0.25 * Math.sin(t * 4);
+  var fy = layout.floorY;
+  dhBeacons.portalA.position.set(layout.portals[0].x, fy, layout.portals[0].z);
+  dhBeacons.portalB.position.set(layout.portals[1].x, fy, layout.portals[1].z);
+  dhBeacons.hoard.position.set(layout.hoard.x, fy, layout.hoard.z);
+  dhBeacons.origin.position.set(0, fy, 0);
+  var playerPos = null;
+  if (inXR) {
+    renderer.xr.getCamera().getWorldPosition(_dhCamPos);
+    renderer.xr.getCamera().getWorldQuaternion(_dhCamQuat);
+    playerPos = _dhCamPos;
+  } else {
+    _dhCamPos.copy(camera.position);
+    _dhCamQuat.copy(camera.quaternion);
+    playerPos = camera.position;
+  }
+  dhBeacons.player.position.set(playerPos.x, fy, playerPos.z);
+  /* sanity: player outside floor outline / implausible floor height */
+  var outside = false;
+  if (layout.floorPoly && layout.floorPoly.length >= 3)
+    outside = !pointInPoly(playerPos.x, playerPos.z, layout.floorPoly);
+  var floorBad = Math.abs(fy) > 0.35;
+  dhBeacons.player.userData.beam.material.color.setHex(
+    outside || floorBad ? 0xff3333 : 0xffffff);
+  if (outside) dhLogThrottled("outside", 5000,
+    "SANITY: player " + dhVec(playerPos) + " is OUTSIDE floor outline (" +
+    layout.floorPoly.length + " pts) — mislocalization or bad outline");
+  if (floorBad) dhLogThrottled("floorbad", 5000,
+    "SANITY: floorY=" + fy.toFixed(2) + " implausible for local-floor");
+  var keys = ["portalA", "portalB", "hoard", "player", "origin"];
+  for (var i = 0; i < keys.length; i++) {
+    var b = dhBeacons[keys[i]];
+    b.userData.ball.scale.setScalar(pulse);
+    b.userData.beam.material.opacity = 0.38 + 0.25 * pulse;
+    b.userData.ring.scale.setScalar(1 + 0.18 * Math.sin(t * 4 + i));
+  }
+  dhLabelTimer += dt;
+  if (dhLabelTimer > 0.5) {
+    dhLabelTimer = 0;
+    for (var j = 0; j < keys.length; j++) {
+      var bb = dhBeacons[keys[j]];
+      var d = Math.hypot(bb.position.x - playerPos.x, bb.position.z - playerPos.z);
+      dhDrawLabel(bb.userData.label,
+        bb.userData.name + " " + d.toFixed(1) + "m");
+    }
+    if (outside) dhDrawLabel(dhBeacons.player.userData.label, "PLAYER OUTSIDE!");
+  }
+  /* panels: head-locked in XR; DOM twins cover preview */
+  dhLogPanel.mesh.visible = inXR && debugOn;
+  dhFpsPanel.mesh.visible = inXR;
+  dhErrPanel.mesh.visible = inXR && DH.errors.length > 0;
+  if (inXR) {
+    dhPlacePanel(dhLogPanel, 0.62, -0.10, -1.45);
+    dhPlacePanel(dhFpsPanel, 0.58, 0.40, -1.35);
+    dhPlacePanel(dhErrPanel, 0, 0.42, -1.45);
+  }
+  dhPanelTimer += dt;
+  if (dhPanelTimer > 0.5 || DH.dirty) {
+    dhPanelTimer = 0;
+    var fps = Math.round(1000 / Math.max(1, frameEmaMs || 16));
+    dhDrawFpsPanel(fps, frameEmaMs || 16);
+    if (DH.dirty) { dhDrawLogPanel(); if (DH.errors.length) dhDrawErrPanel(); }
+    DH.dirty = false;
+  }
+}
+/* debug ON by default in this build (squeeze/button toggles off) */
+debugOn = true;
+debugGroup.visible = true;
+debugBtnEl.textContent = "Room debug: on";
+debugBtnEl.setAttribute("aria-pressed", "true");
+debugPanelEl.style.display = "block";
+drawDebugButton();
+rebuildDebugStatic();
+drawDebugPanel();
+dhLog("debug overlays ON by default; beacons through walls; squeeze toggles");
+dhLog("preview layout hoard=" + dhVec(layout.hoard) + " portalA=" +
+      dhVec(layout.portals[0]) + " portalB=" + dhVec(layout.portals[1]));
 
 /* ---------------- little dragon (held like a gun) ---------------- */
 function makeDragon() {
@@ -2389,6 +2704,8 @@ function activeCapForWave(wave) {
   return Math.min(12 + wave * 6, 50);   // 18,24,30,36,42,48 -> peak near 50
 }
 function startWave(wave) {
+  dhLog("startWave " + wave + " queue=" + waveComposition(wave).length +
+        " mode=" + G.mode + " inXR=" + G.inXR);
   G.wave = wave;
   G.spawnQueue = waveComposition(wave);
   G.spawnT = 0.6; G.respite = false;
@@ -2397,6 +2714,9 @@ function startWave(wave) {
   hudDirty = true; updateHudDom();
 }
 function startGame() {
+  dhLog("startGame inXR=" + G.inXR + " hoard=" + dhVec(layout.hoard) +
+        " portalA=" + dhVec(layout.portals[0]) + " portalB=" +
+        dhVec(layout.portals[1]) + " floorY=" + layout.floorY.toFixed(2));
   for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
   for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
   for (var f = 0; f < fireballs.length; f++) { fireballs[f].active = false; fireballs[f].mesh.visible = false; }
@@ -3645,6 +3965,8 @@ function enterXR() {
   if (xrRequestPending || xrState.session) return;
   AudioSys.init();
   var attempt = xrAttempts[xrAttemptIdx];
+  dhLog("enterXR attempt " + xrAttemptIdx + " '" + attempt.label + "' init=" +
+        JSON.stringify(attempt.init));
   xrRequestPending = true;
   xrBtn.disabled = true;
   setXrStatus("Starting mixed reality (" + attempt.label + ")… If the headset asks, allow " +
@@ -3656,6 +3978,8 @@ function enterXR() {
       xrAttemptIdx = 0;
       room.enabledFeatures = session.enabledFeatures
         ? Array.prototype.slice.call(session.enabledFeatures) : [];
+      dhLog("session granted; enabledFeatures=[" +
+            room.enabledFeatures.join(",") + "]");
       xrState.mappingNote = room.enabledFeatures.length
         ? "Session features: " + room.enabledFeatures.join(", ") + "."
         : "Session started; enabled features not reported by this browser.";
@@ -3667,6 +3991,7 @@ function enterXR() {
       onXRStarted();
     })
     .catch(function (err) {
+      dhErr("requestSession(" + attempt.label + ")", err);
       xrRequestPending = false;
       xrBtn.disabled = false;
       var failedLabel = attempt.label;
@@ -3708,6 +4033,7 @@ function clearRoomRecords() {
   layout.floorPoly = null; layout.wallSegments = [];
 }
 function onXRStarted() {
+  dhLog("onXRStarted: waiting for geometry; trigger places layout now");
   G.inXR = true;
   xrState.layoutPlaced = false;
   xrState.planesSeen = 0; xrState.meshesSeen = 0;
@@ -3744,6 +4070,9 @@ function onXRStarted() {
   }
 }
 function onXREnded() {
+  dhLog("onXREnded; planes=" + xrState.planesSeen + " meshes=" +
+        xrState.meshesSeen + " layouts=" + DH.stats.layoutCount +
+        " errors=" + DH.errors.length);
   G.inXR = false;
   xrState.session = null;
   xrBtn.disabled = false;
@@ -3940,6 +4269,9 @@ function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
    room at a spot passing the same visibility/route tests. Without
    detected geometry it keeps its desired spot. */
 function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
+  var dhSnap = { edges: 0, tested: 0, rejFacing: 0, rejWall: 0,
+                 rejFootprint: 0, rejRoute: 0, accepted: 0, tier: "?" };
+  DH._snap = dhSnap;
   var edges = [];
   var i, w;
   var hasPoly = layout.floorPoly && layout.floorPoly.length >= 3;
@@ -3957,7 +4289,13 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     if (Math.hypot(w.bx - w.ax, w.bz - w.az) < 0.65) continue;
     edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, inx: 0, inz: 0, src: 0.05 });
   }
+  dhSnap.edges = edges.length;
   if (!edges.length) {
+    dhSnap.tier = "no-edges";
+    DH.stats.fallbackCount++; DH.fallbackFired = true;
+    dhLog("FALLBACK snap: NO boundary edges (floorPoly=" +
+          (layout.floorPoly ? layout.floorPoly.length + "pts" : "none") +
+          " walls=" + layout.wallSegments.length + ") desired=" + dhVec(desired));
     var fbDir = new THREE.Vector3(hoard.x - desired.x, 0, hoard.z - desired.z);
     if (fbDir.lengthSq() < 0.0001) fbDir.set(0, 0, 1);
     return { pos: desired.clone(), dir: fbDir.normalize() };
@@ -3982,11 +4320,21 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         else {
           inx = -(ez / len) * signs[signI]; inz = (ex / len) * signs[signI];
         }
+        dhSnap.tested++;
         // dome must open generally toward the player, not into a wall
-        if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) continue;
-        if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) continue;
-        if (!portalFootprintClear(px, pz, inx, inz)) continue;
-        if (!portalRouteClear(px, pz, inx, inz, hoard, playerPos)) continue;
+        if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) {
+          dhSnap.rejFacing++; continue;
+        }
+        if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) {
+          dhSnap.rejWall++; continue;
+        }
+        if (!portalFootprintClear(px, pz, inx, inz)) {
+          dhSnap.rejFootprint++; continue;
+        }
+        if (!portalRouteClear(px, pz, inx, inz, hoard, playerPos)) {
+          dhSnap.rejRoute++; continue;
+        }
+        dhSnap.accepted++;
         var fullFace = endDist >= R * 0.92;
         var score = Math.hypot(px - desired.x, pz - desired.z);
         var dHoard = Math.hypot(px - hoard.x, pz - hoard.z);
@@ -4033,7 +4381,20 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
       }
     }
   }
-  if (best) return best;
+  if (best) {
+    dhSnap.tier = "boundary";
+    DH.lastSnap = "boundary edges=" + dhSnap.edges + " tested=" + dhSnap.tested +
+      " rej face/wall/foot/route=" + dhSnap.rejFacing + "/" + dhSnap.rejWall +
+      "/" + dhSnap.rejFootprint + "/" + dhSnap.rejRoute +
+      " accepted=" + dhSnap.accepted + " -> " + dhVec(best.pos);
+    dhLog("snap " + DH.lastSnap);
+    return best;
+  }
+  dhLog("snap: NO boundary candidate passed; edges=" + dhSnap.edges +
+        " tested=" + dhSnap.tested + " rej face/wall/foot/route=" +
+        dhSnap.rejFacing + "/" + dhSnap.rejWall + "/" + dhSnap.rejFootprint +
+        "/" + dhSnap.rejRoute + " desired=" + dhVec(desired) +
+        " hoard=" + dhVec(hoard) + " player=" + dhVec(playerPos));
   // No boundary spot passed: stand the dome fully inside the room,
   // at the spot nearest the desired one that passes the SAME
   // footprint / wall-sightline / route tests (the old fallback took
@@ -4064,9 +4425,18 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     }
   }
   if (searchBest) {
+    dhSnap.tier = "interior-search";
+    DH.stats.fallbackCount++; DH.fallbackFired = true;
+    DH.lastSnap = "interior-search -> (" + searchBest.x.toFixed(2) + "," +
+      searchBest.z.toFixed(2) + ")";
+    dhLog("FALLBACK snap: interior-search portal at " + DH.lastSnap);
     return { pos: new THREE.Vector3(searchBest.x, layout.floorY, searchBest.z),
              dir: new THREE.Vector3(searchBest.dx, 0, searchBest.dz) };
   }
+  dhSnap.tier = "last-resort";
+  DH.stats.fallbackCount++; DH.fallbackFired = true;
+  dhLog("FALLBACK snap: LAST-RESORT (no candidate anywhere) desired=" +
+        dhVec(desired));
   if (hasPoly) {
     var insidePt = interiorPointNear(desired.x, desired.z, layout.floorPoly, R * 0.95);
     c.x = insidePt.x; c.z = insidePt.z;
@@ -4111,6 +4481,8 @@ function findHoardTable(playerPos, centerSpot, desired) {
    or on a tabletop when a table stands in that zone. Portals snap
    onto a wall/boundary with the whole dome inside the room. */
 function computeRoomLayout(pos, fwd) {
+  var dhT0 = dhNow();
+  DH.stats.layoutCount++;
   var right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   var ext = roomExtentAhead(pos, fwd, right);
   var centerDist = clamp(ext.depth * 0.52, 1.05, 2.1);
@@ -4153,9 +4525,47 @@ function computeRoomLayout(pos, fwd) {
   // portal domes attach to the inside of a wall/boundary, whole
   // footprint in bounds; snap B with A known so the pair stays apart
   var snapA = snapPortalToBoundary(wantA, hoard, pos, null);
+  var dhTierA = DH._snap ? DH._snap.tier : "?";
   var snapB = snapPortalToBoundary(wantB, hoard, pos, snapA.pos);
+  var dhTierB = DH._snap ? DH._snap.tier : "?";
   var pA = snapA.pos, pB = snapB.pos;
   var dirs = [snapA.dir, snapB.dir];
+  /* EMERGENCY: a portal with no valid candidate must still be VISIBLE.
+     Place it bounds-relative in front of the player instead of
+     wherever the last-resort math dropped it (possibly in a wall). */
+  if (dhTierA === "last-resort" || dhTierA === "no-edges" ||
+      dhTierB === "last-resort" || dhTierB === "no-edges") {
+    DH.stats.emergencyCount++;
+    var eb = room.floorBounds || layout.bounds;
+    function dhEmergency(lateralFrac) {
+      var ex2, ez2;
+      if (eb && isFinite(eb.minX) && eb.maxX - eb.minX > 0.8 &&
+          eb.maxZ - eb.minZ > 0.8) {
+        ex2 = eb.minX + (eb.maxX - eb.minX) * lateralFrac;
+        ez2 = eb.minZ + (eb.maxZ - eb.minZ) * 0.18;
+        /* keep on the far side from the player if that is the other end */
+        if (Math.abs(pos.z - ez2) < Math.abs(pos.z - (eb.maxZ -
+            (eb.maxZ - eb.minZ) * 0.18)))
+          ez2 = eb.maxZ - (eb.maxZ - eb.minZ) * 0.18;
+      } else {
+        ex2 = pos.x + fwd.x * 2.0 + right.x * (lateralFrac < 0.5 ? -0.85 : 0.85);
+        ez2 = pos.z + fwd.z * 2.0 + right.z * (lateralFrac < 0.5 ? -0.85 : 0.85);
+      }
+      return new THREE.Vector3(ex2, layout.floorY, ez2);
+    }
+    if (dhTierA === "last-resort" || dhTierA === "no-edges") {
+      pA = dhEmergency(0.25);
+      dirs[0] = new THREE.Vector3(hoard.x - pA.x, 0, hoard.z - pA.z).normalize();
+      dhLog("EMERGENCY portal A placed bounds-relative at " + dhVec(pA) +
+            " (tier was " + dhTierA + ")");
+    }
+    if (dhTierB === "last-resort" || dhTierB === "no-edges") {
+      pB = dhEmergency(0.75);
+      dirs[1] = new THREE.Vector3(hoard.x - pB.x, 0, hoard.z - pB.z).normalize();
+      dhLog("EMERGENCY portal B placed bounds-relative at " + dhVec(pB) +
+            " (tier was " + dhTierB + ")");
+    }
+  }
   pA.y = pB.y = layout.floorY;
   var bounds;
   if (room.floorBounds) {
@@ -4169,10 +4579,27 @@ function computeRoomLayout(pos, fwd) {
       maxZ: Math.max(pos.z, hoard.z, pA.z, pB.z) + 1.2
     };
   }
+  DH.stats.layoutMs = dhNow() - dhT0;
+  DH.stats.layoutMaxMs = Math.max(DH.stats.layoutMaxMs, DH.stats.layoutMs);
+  var dhSig = dhVec(hoard) + dhVec(pA) + dhVec(pB);
+  if (dhSig !== DH.lastLayoutSig) {
+    DH.lastLayoutSig = dhSig;
+    dhLog("layout#" + DH.stats.layoutCount + " " + DH.stats.layoutMs.toFixed(1) +
+          "ms player=" + dhVec(pos) + " fwd=(" + fwd.x.toFixed(2) + "," +
+          fwd.z.toFixed(2) + ") depth=" + ext.depth.toFixed(2) + " width=" +
+          ext.width.toFixed(2) + " hoard=" + dhVec(hoard) +
+          (onTable ? "(table)" : "") + " A=" + dhVec(pA) + "[" + dhTierA +
+          "] B=" + dhVec(pB) + "[" + dhTierB + "] floorPoly=" +
+          (layout.floorPoly ? layout.floorPoly.length + "pts" : "none") +
+          " walls=" + layout.wallSegments.length +
+          " obstacles=" + layout.obstacles.length);
+  }
   return { hoard: hoard, pA: pA, pB: pB, dirs: dirs, bounds: bounds,
            depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable };
 }
 function placeXRLayout(force) {
+  dhLog("placeXRLayout force=" + !!force + " source=" + room.source +
+        " planes=" + xrState.planesSeen + " meshes=" + xrState.meshesSeen);
   var xrCam = renderer.xr.getCamera();
   var pos = new THREE.Vector3(), quat = new THREE.Quaternion();
   xrCam.getWorldPosition(pos);
@@ -4232,6 +4659,8 @@ function maybeReplaceLayout() {
   // opportunistic re-placement stays early-session only
   var early = performance.now() - xrState.startedAtMs <= 90000;
   if (!invalid && !(early && G.wave === 1 && activeUnits() < 6)) return;
+  dhLog("maybeReplaceLayout: invalid=" + invalid + " wave=" + G.wave +
+        " active=" + activeUnits());
   var placed = computeRoomLayout(xrState.playerPos, xrState.fwd);
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
     Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
@@ -4348,7 +4777,8 @@ function processRoomMapping(frame) {
         }
       });
     }
-  } catch (e) { /* plane detection unavailable: fallback layout stands */ }
+  } catch (e) { dhLogThrottled("planeErr", 5000,
+    "processRoomMapping planes threw: " + (e && e.message)); }
   try {
     if (frame.detectedMeshes) {
       xrState.meshesSeen = frame.detectedMeshes.size;
@@ -4422,9 +4852,14 @@ function processRoomMapping(frame) {
         }
       });
     }
-  } catch (e) { /* mesh detection unavailable */ }
+  } catch (e) { dhLogThrottled("meshErr", 5000,
+    "processRoomMapping meshes threw: " + (e && e.message)); }
   if ((xrState.planesSeen > 0 || xrState.meshesSeen > 0) && !room.geometryAtMs) {
     room.geometryAtMs = performance.now();
+    DH.stats.geometryEvents++;
+    dhLog("FIRST GEOMETRY after " +
+          ((room.geometryAtMs - xrState.startedAtMs) / 1000).toFixed(1) +
+          "s: planes=" + xrState.planesSeen + " meshes=" + xrState.meshesSeen);
   }
   var now = performance.now();
   if (changed && now - room.lastRebuildMs > 200) {
@@ -4442,6 +4877,7 @@ function processRoomMapping(frame) {
    wall segments, furniture colliders (mesh AABBs preferred, plane
    footprints fill gaps; near-duplicates merged). */
 function rebuildRoomModel() {
+  DH.stats.rebuildCount++;
   room.planeLabels = {}; room.meshLabels = {};
   var floorRec = null, floorArea = 0, globalMesh = null;
   room.planeRecords.forEach(function (rec) {
@@ -4583,6 +5019,29 @@ function rebuildRoomModel() {
   });
   layout.obstacles = obstacles;
   xrState.furnitureFound = obstacles.length;
+  var dhRoomSig = room.planeRecords.size + "/" + room.meshRecords.size + "/" +
+    (layout.floorPoly ? layout.floorPoly.length : 0) + "/" +
+    layout.wallSegments.length + "/" + obstacles.length + "/" +
+    layout.floorY.toFixed(2);
+  if (dhRoomSig !== DH.lastRoomSig) {
+    DH.lastRoomSig = dhRoomSig;
+    dhLog("roomModel#" + DH.stats.rebuildCount + " planes=" +
+      room.planeRecords.size + " [" + labelSummary(room.planeLabels) +
+      "] meshes=" + room.meshRecords.size + " [" +
+      labelSummary(room.meshLabels) + "] floorPoly=" +
+      (layout.floorPoly ? layout.floorPoly.length + "pts" : "NONE") +
+      " floorBounds=" + (room.floorBounds
+        ? (room.floorBounds.maxX - room.floorBounds.minX).toFixed(2) + "x" +
+          (room.floorBounds.maxZ - room.floorBounds.minZ).toFixed(2) + "m"
+        : "none") + " floorY=" + layout.floorY.toFixed(2) +
+      " walls=" + layout.wallSegments.length +
+      " obstacles=" + obstacles.length);
+    if (!layout.floorPoly) dhLog("SANITY: no floor outline derived " +
+      "(floor plane missing/too small and no global mesh)");
+    if (room.floorBounds && (room.floorBounds.maxX - room.floorBounds.minX < 1 ||
+        room.floorBounds.maxZ - room.floorBounds.minZ < 1))
+      dhLog("SANITY: floor bounds suspiciously small");
+  }
   room.source = room.planeRecords.size && room.meshRecords.size ? "planes+meshes"
     : room.planeRecords.size ? "planes"
     : room.meshRecords.size ? "meshes" : room.source;
@@ -4811,6 +5270,15 @@ function animate(nowMs, frame) {
         placeXRLayout(false);   // fallback: floor-only pose layout
       }
     }
+    if (G.inXR && !xrState.layoutPlaced) {
+      dhLogThrottled("waiting", 2000, "waiting for layout: waited=" +
+        ((performance.now() - xrState.startedAtMs) / 1000).toFixed(1) +
+        "s planes=" + xrState.planesSeen + " meshes=" + xrState.meshesSeen +
+        " floorPoly=" + (layout.floorPoly ? layout.floorPoly.length : 0) +
+        " walls=" + layout.wallSegments.length + " captureReq=" +
+        room.captureRequested + " cam=" + dhVec(cp));
+    }
+    dhUpdate(dt, frameEma);
     positionDebugSprites();
     if (debugOn) {
       mapTimer += dt;
@@ -4872,6 +5340,7 @@ function animate(nowMs, frame) {
     }
     renderer.render(scene, camera);
   } catch (err) {
+    dhErr("animate", err);
     var b = document.getElementById("errBox");
     if (b.style.display !== "block") {
       b.style.display = "block";
@@ -4883,6 +5352,7 @@ function animate(nowMs, frame) {
 
 /* QA hook: inspect room model / toggle debug from devtools or tests */
 window.__dragonRoomDebug = {
+  DH: DH, dhLog: dhLog,
   room: room, layout: layout, xrState: xrState, portals: portals,
   gold: gold, units: units, pointInShield: pointInShield,
   toggleDebug: toggleDebug, debugLines: debugLines,
