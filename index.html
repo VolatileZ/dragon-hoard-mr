@@ -2585,34 +2585,47 @@ var _headPos = new THREE.Vector3(), _headQuat = new THREE.Quaternion();
 var _portalQuat = new THREE.Quaternion(), _invPortal = new THREE.Matrix4();
 var _viewProj = new THREE.Matrix4(), _rel = new THREE.Vector3();
 portals.forEach(function (portal, idx) {
+  // NOTE: do NOT set rt.texture.colorSpace to SRGB here. That makes
+  // three allocate an SRGB8_ALPHA8 framebuffer, which is not a
+  // color-renderable format in core WebGL2 (needs
+  // EXT_sRGB_write_control); on drivers without it the framebuffer
+  // is incomplete and the texture stays black — the portal disc
+  // rendered as a black semicircle with no forest visible. Default
+  // RGBA8 is renderable everywhere; the disc shader below applies
+  // tone mapping + output color space when sampling to screen.
   var rt = new THREE.WebGLRenderTarget(768, 768, { samples: 2 });
-  rt.texture.colorSpace = THREE.SRGBColorSpace;
   portal.dioramaRT = rt;
-  var mat = new THREE.MeshBasicMaterial({ map: rt.texture });
-  mat.userData.viewProj = { value: new THREE.Matrix4() };
-  mat.onBeforeCompile = function (shader) {
-    shader.uniforms.uPortalViewProj = mat.userData.viewProj;
-    shader.vertexShader =
-      "uniform mat4 uPortalViewProj;\nvarying vec4 vPortalProj;\n" +
-      shader.vertexShader;
-    shader.vertexShader = shader.vertexShader.replace(
-      "#include <worldpos_vertex>",
-      "#include <worldpos_vertex>\n" +
-      "vPortalProj = uPortalViewProj * modelMatrix * vec4(position, 1.0);\n");
-    shader.fragmentShader =
-      "varying vec4 vPortalProj;\n" + shader.fragmentShader;
-    shader.fragmentShader = shader.fragmentShader.replace(
-      "#include <map_fragment>",
-      "vec2 portalUv = vPortalProj.xy / max(vPortalProj.w, 0.0001) * 0.5 + 0.5;\n" +
-      "if (vPortalProj.w <= 0.0 || portalUv.x < 0.0 || portalUv.x > 1.0 ||\n" +
-      "    portalUv.y < 0.0 || portalUv.y > 1.0) {\n" +
-      "  diffuseColor.rgb = vec3(0.02, 0.05, 0.03);\n" +
-      "} else {\n" +
-      "  diffuseColor *= texture2D(map, portalUv);\n" +
-      "}\n");
-  };
-  mat.customProgramCacheKey = function () { return "portalDioramaDisc"; };
+  var viewProjUniform = { value: new THREE.Matrix4() };
+  var mat = new THREE.ShaderMaterial({
+    uniforms: { map: { value: rt.texture }, uPortalViewProj: viewProjUniform },
+    vertexShader:
+      "uniform mat4 uPortalViewProj;\n" +
+      "varying vec4 vPortalProj;\n" +
+      "void main() {\n" +
+      "  vPortalProj = uPortalViewProj * modelMatrix * vec4(position, 1.0);\n" +
+      "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n" +
+      "}",
+    fragmentShader:
+      "uniform sampler2D map;\n" +
+      "varying vec4 vPortalProj;\n" +
+      "void main() {\n" +
+      "  vec2 portalUv = vPortalProj.xy / max(vPortalProj.w, 0.0001) * 0.5 + 0.5;\n" +
+      "  vec3 col;\n" +
+      "  if (vPortalProj.w <= 0.0 || portalUv.x < 0.0 || portalUv.x > 1.0 ||\n" +
+      "      portalUv.y < 0.0 || portalUv.y > 1.0) {\n" +
+      "    col = vec3(0.02, 0.05, 0.03);\n" +
+      "  } else {\n" +
+      "    col = texture2D(map, portalUv).rgb;\n" +
+      "  }\n" +
+      "  gl_FragColor = vec4(col, 1.0);\n" +
+      "  #include <tonemapping_fragment>\n" +
+      "  #include <colorspace_fragment>\n" +
+      "}",
+    side: THREE.DoubleSide, depthWrite: true, depthTest: true, fog: false
+  });
+  mat.userData.viewProj = viewProjUniform;
   portal.disc.material = mat;
+  portal.disc.frustumCulled = false;
   portal.discMat = mat;
 });
 
