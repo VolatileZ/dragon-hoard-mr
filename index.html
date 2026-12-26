@@ -409,7 +409,9 @@ var layout = {
   floorY: 0, bounds: { minX: -3.1, maxX: 3.1, minZ: -3.70, maxZ: 2.6 },
   obstacles: [],  // {minX,maxX,minZ,maxZ,top,bottom,label,source} furniture AABBs
   floorPoly: null,      // [{x,z}] detected floor outline (XR), null in preview
-  wallSegments: []      // [{ax,az,bx,bz,minY,maxY,label}] detected walls (XR)
+  wallSegments: [],     // [{ax,az,bx,bz,minY,maxY,label}] detected walls (XR)
+  center: new THREE.Vector3(0, 0, -1.0),  // chosen room center (debug + hoard line)
+  centerInfo: null      // {centroid,boundsCenter,source,centroidInside,...}
 };
 function setLayout(hoard, pA, pB, bounds, dirs) {
   layout.hoard.copy(hoard);
@@ -1306,6 +1308,19 @@ function rebuildDebugStatic() {
   debugStaticGroup.add(debugLine([
     new THREE.Vector3(layout.hoard.x, fy, layout.hoard.z),
     new THREE.Vector3(layout.hoard.x, layout.hoard.y + 1.1, layout.hoard.z)], 0xffd34d, 0.9, false));
+  // room center marker + coords (magenta; line to player is dynamic)
+  debugStaticGroup.add(debugRing(layout.center.x, layout.center.z, 0.30,
+    0xff4dd2, fy + 0.05));
+  debugStaticGroup.add(debugLine([
+    new THREE.Vector3(layout.center.x, fy, layout.center.z),
+    new THREE.Vector3(layout.center.x, fy + 1.3, layout.center.z)],
+    0xff4dd2, 0.95, false));
+  var clabel = dhLabelSprite("CENTER " + layout.center.x.toFixed(2) + "," +
+    layout.center.z.toFixed(2) +
+    (layout.centerInfo ? " [" + layout.centerInfo.source + "]" : ""),
+    "#ff4dd2", 0.85);
+  clabel.position.set(layout.center.x, fy + 1.45, layout.center.z);
+  debugStaticGroup.add(clabel);
   var portalCols = [0x37c8e8, 0xb46ae8];
   for (var pi = 0; pi < 2; pi++) {
     debugStaticGroup.add(debugRing(layout.portals[pi].x, layout.portals[pi].z,
@@ -1388,6 +1403,15 @@ function debugLines() {
   lines.push("[DH] fps/layout: " + DH.stats.layoutCount + " layouts, last " +
     DH.stats.layoutMs.toFixed(1) + "ms max " + DH.stats.layoutMaxMs.toFixed(1) +
     "ms; rebuilds " + DH.stats.rebuildCount + "; errors " + DH.errors.length);
+  if (layout.centerInfo) {
+    var ci = layout.centerInfo;
+    lines.push("center: " + fmtM(layout.center.x) + "," + fmtM(layout.center.z) +
+      " [" + ci.source + "] centroidInside=" + ci.centroidInside +
+      " boundsInside=" + ci.boundsInside);
+    lines.push("hoardInside=" + dhInsideVerdict(layout.hoard.x, layout.hoard.z) +
+      " portalInside=" + dhInsideVerdict(layout.portals[0].x, layout.portals[0].z) +
+      "/" + dhInsideVerdict(layout.portals[1].x, layout.portals[1].z));
+  }
   lines.push("[DH] fallbacks: " + DH.stats.fallbackCount + " emergency: " +
     DH.stats.emergencyCount + (DH.fallbackFired ? "  <-- FALLBACK FIRED" : ""));
   if (DH.lastSnap) lines.push("[DH] last portal snap: " + DH.lastSnap);
@@ -1579,8 +1603,24 @@ var dhBeacons = {
   portalA: dhBeacon("PORTAL A", 0x37c8e8, "#37c8e8"),
   portalB: dhBeacon("PORTAL B", 0xb46ae8, "#b46ae8"),
   hoard: dhBeacon("HOARD", 0xffd34d, "#ffd34d"),
+  center: dhBeacon("ROOM CENTER", 0xff4dd2, "#ff4dd2"),
   player: dhBeacon("PLAYER", 0xffffff, "#ffffff")
 };
+/* center->player line (dynamic: player moves) + hoard projection */
+var dhCenterLineGeo = new THREE.BufferGeometry().setFromPoints(
+  [new THREE.Vector3(), new THREE.Vector3()]);
+var dhCenterLine = new THREE.Line(dhCenterLineGeo,
+  new THREE.LineBasicMaterial({ color: 0xff4dd2, transparent: true,
+    opacity: 0.95, depthTest: false, depthWrite: false }));
+dhCenterLine.renderOrder = 63; dhCenterLine.frustumCulled = false;
+dhBeaconGroup.add(dhCenterLine);
+var dhProjMarker = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 8),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true,
+    opacity: 0.95, depthTest: false, depthWrite: false }));
+dhProjMarker.renderOrder = 64; dhProjMarker.frustumCulled = false;
+dhBeaconGroup.add(dhProjMarker);
+var dhLineLabel = dhLabelSprite("center-player", "#ff4dd2", 0.8);
+dhBeaconGroup.add(dhLineLabel);
 /* head-locked panels: log (toggle w/ debug), FPS + errors (always) */
 function dhPanel(wPx, hPx, wM, hM) {
   var c = document.createElement("canvas"); c.width = wPx; c.height = hPx;
@@ -1666,6 +1706,7 @@ function dhUpdate(dt, frameEmaMs) {
   dhBeacons.portalA.position.set(layout.portals[0].x, fy, layout.portals[0].z);
   dhBeacons.portalB.position.set(layout.portals[1].x, fy, layout.portals[1].z);
   dhBeacons.hoard.position.set(layout.hoard.x, fy, layout.hoard.z);
+  dhBeacons.center.position.set(layout.center.x, fy, layout.center.z);
   var playerPos = null;
   if (inXR) {
     renderer.xr.getCamera().getWorldPosition(_dhCamPos);
@@ -1689,7 +1730,21 @@ function dhUpdate(dt, frameEmaMs) {
     layout.floorPoly.length + " pts) — mislocalization or bad outline");
   if (floorBad) dhLogThrottled("floorbad", 5000,
     "SANITY: floorY=" + fy.toFixed(2) + " implausible for local-floor");
-  var keys = ["portalA", "portalB", "hoard", "player"];
+  // center->player line at floor+0.06; white marker = hoard projected
+  // onto the line (gap to HOARD beacon = refine/table moved it off-line)
+  var clp = dhCenterLineGeo.attributes.position;
+  clp.setXYZ(0, layout.center.x, fy + 0.06, layout.center.z);
+  clp.setXYZ(1, playerPos.x, fy + 0.06, playerPos.z);
+  clp.needsUpdate = true;
+  var cldx = playerPos.x - layout.center.x, cldz = playerPos.z - layout.center.z;
+  var clLen2 = cldx * cldx + cldz * cldz || 1e-9;
+  var clT = clamp(((layout.hoard.x - layout.center.x) * cldx +
+                   (layout.hoard.z - layout.center.z) * cldz) / clLen2, 0, 1);
+  dhProjMarker.position.set(layout.center.x + cldx * clT, fy + 0.06,
+                            layout.center.z + cldz * clT);
+  dhLineLabel.position.set((layout.center.x + playerPos.x) / 2, fy + 0.42,
+                           (layout.center.z + playerPos.z) / 2);
+  var keys = ["portalA", "portalB", "hoard", "center", "player"];
   for (var i = 0; i < keys.length; i++) {
     var b = dhBeacons[keys[i]];
     b.userData.ball.scale.setScalar(pulse);
@@ -1706,6 +1761,9 @@ function dhUpdate(dt, frameEmaMs) {
         bb.userData.name + " " + d.toFixed(1) + "m");
     }
     if (outside) dhDrawLabel(dhBeacons.player.userData.label, "PLAYER OUTSIDE!");
+    dhDrawLabel(dhLineLabel, "center-player " +
+      Math.hypot(cldx, cldz).toFixed(2) + "m hoard@" +
+      Math.round((1 - clT) * 100) + "%");
   }
   /* panels: head-locked in XR; DOM twins cover preview */
   dhLogPanel.mesh.visible = inXR && debugOn;
@@ -4201,8 +4259,12 @@ function placementClear(x, z, inset, obstacleMargin) {
    the player's feet when a coffee table sits mid-room). */
 function refinePlacementPoint(v, inset, obstacleMargin, playerPos, minPlayerDist) {
   function reachable(x, z) {
-    return !layout.floorPoly ||
-      segmentInsidePoly(playerPos.x, playerPos.z, x, z, layout.floorPoly, 0.04);
+    if (layout.floorPoly &&
+        !segmentInsidePoly(playerPos.x, playerPos.z, x, z, layout.floorPoly, 0.04))
+      return false;
+    // Outline can span the closet footprint: inside-outline is not
+    // enough — the spot must be on the player's side of hard walls.
+    return !dhCrossesHardWall(playerPos.x, playerPos.z, x, z);
   }
   if (placementClear(v.x, v.z, inset, obstacleMargin) && reachable(v.x, v.z)) return v;
   var best = null, bestScore = 1e9;
@@ -4620,6 +4682,96 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   c.y = layout.floorY;
   return { pos: c, dir: dir.normalize() };
 }
+
+/* ---- room center + hoard verification ----
+   Hoard bug class: placement only checked inside-the-outline, but
+   the Quest floor outline can span the closet footprint, and the
+   tabletop snap never checked inside at all — so the hoard could
+   land in the closet / outside the room while portals (which do
+   hard-wall tests) landed correctly. Center + hoard now get the
+   same treatment: inside outline AND on the player's side of
+   every hard wall. */
+function dhInsideVerdict(x, z) {
+  if (!layout.floorPoly || layout.floorPoly.length < 3) return null;
+  return pointInPoly(x, z, layout.floorPoly);
+}
+function dhCrossesHardWall(ax, az, bx, bz) {
+  return segmentCrossesWall(ax, az, bx, bz,
+    layout.floorY + 0.03, layout.floorY + 0.85, 0.05);
+}
+function dhRoomCenter(pos) {
+  var info = { centroid: null, boundsCenter: null, centroidInside: null,
+               boundsInside: null, source: "pose", x: pos.x, z: pos.z };
+  if (!layout.floorPoly || layout.floorPoly.length < 3) return info;
+  var poly = layout.floorPoly;
+  var cen = polyCentroid(poly);
+  var minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, i;
+  for (i = 0; i < poly.length; i++) {
+    minX = Math.min(minX, poly[i].x); maxX = Math.max(maxX, poly[i].x);
+    minZ = Math.min(minZ, poly[i].z); maxZ = Math.max(maxZ, poly[i].z);
+  }
+  var bc = { x: (minX + maxX) / 2, z: (minZ + maxZ) / 2 };
+  info.centroid = cen; info.boundsCenter = bc;
+  info.centroidInside = pointInPoly(cen.x, cen.z, poly);
+  info.boundsInside = pointInPoly(bc.x, bc.z, poly);
+  function usable(pt) {
+    return pointInPoly(pt.x, pt.z, poly) &&
+      !dhCrossesHardWall(pos.x, pos.z, pt.x, pt.z);
+  }
+  if (usable(cen)) { info.x = cen.x; info.z = cen.z; info.source = "centroid"; return info; }
+  if (usable(bc)) { info.x = bc.x; info.z = bc.z; info.source = "bounds-center"; return info; }
+  // centroid/bounds center outside or behind a hard wall (concave
+  // outline / closet): nearest usable interior point to centroid
+  var best = null, bestScore = 1e9;
+  for (var gx = minX + 0.1; gx <= maxX - 0.09; gx += 0.12) {
+    for (var gz = minZ + 0.1; gz <= maxZ - 0.09; gz += 0.12) {
+      if (!pointInPoly(gx, gz, poly)) continue;
+      if (dhCrossesHardWall(pos.x, pos.z, gx, gz)) continue;
+      var score = Math.hypot(gx - cen.x, gz - cen.z) -
+        Math.min(0.5, polyEdgeDist(gx, gz, poly).d) * 0.35;
+      if (score < bestScore) { bestScore = score; best = { x: gx, z: gz }; }
+    }
+  }
+  if (best) { info.x = best.x; info.z = best.z; info.source = "interior-search"; }
+  else { info.x = cen.x; info.z = cen.z; info.source = "centroid-unverified"; }
+  return info;
+}
+/* Final hoard guarantee: inside outline, player's side of hard
+   walls. Returns corrected onTable flag. */
+function dhVerifyHoard(hoard, pos, onTable) {
+  var inside = dhInsideVerdict(hoard.x, hoard.z);
+  var crosses = dhCrossesHardWall(pos.x, pos.z, hoard.x, hoard.z);
+  if (inside !== false && !crosses) return onTable;
+  dhLog("HOARD FIX: hoard=" + dhVec(hoard) + " insideOutline=" + inside +
+        " crossesHardWall=" + crosses + " onTable=" + onTable +
+        " player=" + dhVec(pos) + " — searching verified-inside spot");
+  var best = null, bestScore = 1e9;
+  for (var dx = -2.6; dx <= 2.61; dx += 0.12) {
+    for (var dz = -2.6; dz <= 2.61; dz += 0.12) {
+      var x = hoard.x + dx, z = hoard.z + dz;
+      if (dhInsideVerdict(x, z) === false) continue;
+      if (dhCrossesHardWall(pos.x, pos.z, x, z)) continue;
+      if (!placementClear(x, z, 0.30, 0.18)) continue;
+      var score = Math.hypot(dx, dz);
+      var pd = Math.hypot(x - pos.x, z - pos.z);
+      if (pd < 0.65) score += (0.65 - pd) * 2.2;
+      if (score < bestScore) { bestScore = score; best = { x: x, z: z }; }
+    }
+  }
+  if (!best && layout.floorPoly && layout.floorPoly.length >= 3) {
+    var near = interiorPointNear(pos.x, pos.z, layout.floorPoly, 0.3);
+    if (!dhCrossesHardWall(pos.x, pos.z, near.x, near.z)) best = near;
+  }
+  if (best) {
+    hoard.x = best.x; hoard.z = best.z; hoard.y = layout.floorY;
+    dhLog("HOARD FIX: moved to " + dhVec(hoard) + " insideOutline=" +
+          dhInsideVerdict(hoard.x, hoard.z) + " crossesHardWall=" +
+          dhCrossesHardWall(pos.x, pos.z, hoard.x, hoard.z));
+    return false;
+  }
+  dhLog("HOARD FIX: no verified spot found; leaving hoard at " + dhVec(hoard));
+  return onTable;
+}
 /* A table/desk between the player and the room-center spot, close to
    where the (closer-to-player) hoard wants to be: the pile then sits
    on the tabletop instead of the floor. */
@@ -4638,6 +4790,11 @@ function findHoardTable(playerPos, centerSpot, desired) {
     var nearD = Math.hypot(desired.x - cx, desired.z - cz);
     if (nearD > 0.30) continue;                    // pile spot must reach the top
     var mx = (o.minX + o.maxX) / 2, mz = (o.minZ + o.maxZ) / 2;
+    // table center itself must be in the room, player's side of walls
+    // (a table AABB can straddle/behind the closet front)
+    if (dhInsideVerdict(mx, mz) === false) continue;
+    if (dhCrossesHardWall(playerPos.x, playerPos.z, mx, mz)) continue;
+    if (dhCrossesHardWall(desired.x, desired.z, mx, mz)) continue;
     if (Math.hypot(mx - desired.x, mz - desired.z) > 0.85) continue;
     var t = ((mx - playerPos.x) * sx + (mz - playerPos.z) * sz) / len2;
     if (t < 0.15 || t > 1.05) continue;            // between player and center
@@ -4697,11 +4854,33 @@ function computeRoomLayout(pos, fwd) {
   // that portal's desired spot stays in the room instead of in the closet
   var latA = Math.min(lateral, Math.max(0.35, (ext.left || lateral) - 0.30));
   var latB = Math.min(lateral, Math.max(0.35, (ext.right || lateral) - 0.30));
-  var centerSpot = pos.clone().addScaledVector(fwd, centerDist);
-  var hoard = pos.clone().addScaledVector(fwd, hoardDist);
+  var centerInfo = dhRoomCenter(pos);
+  var centerSpot;
+  if (centerInfo.source === "pose") {
+    centerSpot = pos.clone().addScaledVector(fwd, centerDist);
+    centerInfo.x = centerSpot.x; centerInfo.z = centerSpot.z;
+  } else {
+    centerSpot = new THREE.Vector3(centerInfo.x, layout.floorY, centerInfo.z);
+  }
+  layout.center.copy(centerSpot); layout.centerInfo = centerInfo;
+  // Hoard on the player->room-center line (interpolation point),
+  // unless the center is behind the player — then keep it ahead.
+  var toCenterX = centerSpot.x - pos.x, toCenterZ = centerSpot.z - pos.z;
+  var centerLen = Math.hypot(toCenterX, toCenterZ);
+  var centerAhead = centerLen > 0.4 &&
+    (toCenterX * fwd.x + toCenterZ * fwd.z) / centerLen > 0.25;
+  var hoardT = centerAhead ? clamp(hoardDist / centerLen, 0.22, 0.82) : null;
+  var hoard = centerAhead
+    ? new THREE.Vector3(pos.x + toCenterX * hoardT, layout.floorY,
+                        pos.z + toCenterZ * hoardT)
+    : pos.clone().addScaledVector(fwd, hoardDist);
+  var hoardDesired = hoard.clone();
   var wantA = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, -latA);
   var wantB = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, latB);
-  var table = findHoardTable(pos, centerSpot, hoard);
+  // table search keeps the old ahead-spot reference (a table just
+  // past the true center is still a good hoard table)
+  var table = findHoardTable(pos,
+    pos.clone().addScaledVector(fwd, centerDist), hoard);
   var onTable = false;
   if (table) {
     // pile centered on the top, so raiders can reach it from any side
@@ -4713,6 +4892,7 @@ function computeRoomLayout(pos, fwd) {
     refinePlacementPoint(hoard, 0.45, 0.30, pos, 0.72);
     hoard.y = layout.floorY;
   }
+  onTable = dhVerifyHoard(hoard, pos, onTable);
   // portal domes attach to the inside of a wall/boundary, whole
   // footprint in bounds; snap B with A known so the pair stays apart
   var snapA = snapPortalToBoundary(wantA, hoard, pos, null);
@@ -4832,12 +5012,31 @@ function computeRoomLayout(pos, fwd) {
           (layout.floorPoly ? layout.floorPoly.length + "pts" : "none") +
           " walls=" + layout.wallSegments.length +
           " obstacles=" + layout.obstacles.length);
+    dhLog("hoardCheck center=" + dhVec(centerSpot) + "[" + centerInfo.source +
+          "] centroid=" + (centerInfo.centroid
+            ? "(" + centerInfo.centroid.x.toFixed(2) + "," +
+              centerInfo.centroid.z.toFixed(2) + ")inside=" + centerInfo.centroidInside
+            : "none") +
+          " boundsCenter=" + (centerInfo.boundsCenter
+            ? "(" + centerInfo.boundsCenter.x.toFixed(2) + "," +
+              centerInfo.boundsCenter.z.toFixed(2) + ")inside=" + centerInfo.boundsInside
+            : "none") +
+          " player=" + dhVec(pos) + " centerAhead=" + centerAhead +
+          " t=" + (hoardT === null ? "fwd" : hoardT.toFixed(2)) +
+          " desired=" + dhVec(hoardDesired) + " hoard=" + dhVec(hoard) +
+          " hoardInside=" + dhInsideVerdict(hoard.x, hoard.z) +
+          " hoardCrossWall=" + dhCrossesHardWall(pos.x, pos.z, hoard.x, hoard.z) +
+          " portalInside A=" + dhInsideVerdict(pA.x, pA.z) +
+          " B=" + dhInsideVerdict(pB.x, pB.z) +
+          " portalCrossWall A=" + dhCrossesHardWall(pos.x, pos.z, pA.x, pA.z) +
+          " B=" + dhCrossesHardWall(pos.x, pos.z, pB.x, pB.z));
   }
   if (dhMisloc) {
     layout.floorPoly = dhSavedPoly; layout.wallSegments = dhSavedWalls;
     room.floorBounds = dhSavedBounds;
   }
   return { hoard: hoard, pA: pA, pB: pB, dirs: dirs, bounds: bounds,
+           center: centerSpot, centerInfo: centerInfo,
            depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable,
            mislocalized: dhMisloc };
 }
