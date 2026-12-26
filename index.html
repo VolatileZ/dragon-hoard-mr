@@ -657,6 +657,80 @@ function segmentInsidePoly(ax, az, bx, bz, poly, tol) {
   }
   return true;
 }
+/* ---- wall segments as hard occluders ----
+   The floor outline alone cannot be trusted to exclude a closet: the
+   Quest floor plane can span the full rectangle including the floor
+   under/behind a closet bump, while the wall planes (the orange
+   rectangles in debug) correctly trace the closet front and sides.
+   Every footprint/route test against that rectangle then passes for
+   a dome inside the closet. So placement also treats detected wall
+   segments as opaque barriers: sightlines, routes and panel spans
+   may not cross one. */
+function segSegIntersect(ax, az, bx, bz, cx, cz, dx, dz) {
+  var rx = bx - ax, rz = bz - az, sx = dx - cx, sz = dz - cz;
+  var denom = rx * sz - rz * sx;
+  if (Math.abs(denom) < 1e-9) return null;      // parallel / collinear
+  var qx = cx - ax, qz = cz - az;
+  var t = (qx * sz - qz * sx) / denom;
+  var u = (qx * rz - qz * rx) / denom;
+  return { t: t, u: u };
+}
+/* Does segment a->b cross any detected wall whose height range
+   overlaps [yLow,yHigh]? Crossings within endClear meters of either
+   endpoint don't count: a portal diameter end / HUD corner sitting
+   ON its supporting wall touches that wall at the endpoint, and a
+   wall plane a couple of cm inside the floor outline is crossed
+   just before the endpoint — neither is "behind a wall". A closet
+   front crossing the middle of the segment always counts. */
+function segmentCrossesWall(ax, az, bx, bz, yLow, yHigh, endClear) {
+  var len = Math.hypot(bx - ax, bz - az);
+  if (len < 1e-6) return false;
+  var ec = endClear == null ? 0.07 : endClear;
+  for (var i = 0; i < layout.wallSegments.length; i++) {
+    var w = layout.wallSegments[i];
+    if (w.maxY <= yLow || w.minY >= yHigh) continue;
+    var hit = segSegIntersect(ax, az, bx, bz, w.ax, w.az, w.bx, w.bz);
+    if (!hit) continue;
+    var wlen = Math.hypot(w.bx - w.ax, w.bz - w.az) || 1;
+    if (hit.u * wlen < -0.01 || hit.u * wlen > wlen + 0.01) continue;
+    if (hit.t * len <= ec || (1 - hit.t) * len <= ec) continue;
+    return true;
+  }
+  return false;
+}
+/* Is this portal genuinely in the player's part of the room? The
+   player must see the dome center, both diameter ends and its front
+   arc without a wall in between (a dome inside/behind the closet
+   fails on at least one), the emerge path and diameter must not be
+   sliced by a perpendicular wall (closet side), and raiders must be
+   able to walk exit->hoard without crossing a wall. Hard test. */
+function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
+  if (!layout.wallSegments.length) return true;
+  var R = CFG.portalRadius, tx = -inz, tz = inx;
+  var yLow = layout.floorY + 0.03, yHigh = layout.floorY + R;
+  var targets = [
+    [px + inx * 0.12, pz + inz * 0.12],
+    [px + inx * 0.05 + tx * R * 0.98, pz + inz * 0.05 + tz * R * 0.98],
+    [px + inx * 0.05 - tx * R * 0.98, pz + inz * 0.05 - tz * R * 0.98],
+    [px + inx * R * 0.95, pz + inz * R * 0.95]
+  ];
+  for (var i = 0; i < targets.length; i++) {
+    if (segmentCrossesWall(playerPos.x, playerPos.z,
+        targets[i][0], targets[i][1], yLow, yHigh, 0.07)) return false;
+  }
+  var ex = px + inx * (R + 0.31), ez = pz + inz * (R + 0.31);
+  if (segmentCrossesWall(ex, ez, hoard.x, hoard.z, yLow, yHigh, 0.07)) return false;
+  // the dome itself must not be sliced by a wall through its footprint
+  if (segmentCrossesWall(px + inx * 0.04, pz + inz * 0.04, ex, ez,
+      yLow, yHigh, 0.03)) return false;
+  if (segmentCrossesWall(targets[1][0], targets[1][1],
+      targets[2][0], targets[2][1], yLow, yHigh, 0.03)) return false;
+  if (segmentCrossesWall(ex, ez, targets[1][0], targets[1][1],
+      yLow, yHigh, 0.03)) return false;
+  if (segmentCrossesWall(ex, ez, targets[2][0], targets[2][1],
+      yLow, yHigh, 0.03)) return false;
+  return true;
+}
 /* Reflex (concave) vertices of the outline — the inside corners of a
    closet notch — each with a waypoint offset into the room. Raiders
    route via these instead of walking straight through the notch wall. */
@@ -1149,8 +1223,19 @@ function debugLines() {
     (layout.hoard.y > layout.floorY + 0.08 ? " (on table, y=" + fmtM(layout.hoard.y) + ")" : "") +
     "  portals: " + fmtM(layout.portals[0].x) + "," + fmtM(layout.portals[0].z) +
     " / " + fmtM(layout.portals[1].x) + "," + fmtM(layout.portals[1].z));
+  if (typeof xrState !== "undefined" && xrState.playerPos) {
+    var pClear = [0, 1].map(function (pi3) {
+      var pp = layout.portals[pi3], pd = layout.portalDirs[pi3];
+      return portalWallClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04,
+        pd.x, pd.z, layout.hoard, xrState.playerPos) ? "clear" : "BLOCKED";
+    });
+    lines.push("portal sightlines: " + pClear[0] + " / " + pClear[1] +
+      " (wall-crossing test)");
+  }
   if (typeof xrState !== "undefined" && xrState.hudWallDist) {
-    lines.push("status UI: on wall " + fmtM(xrState.hudWallDist) + "m ahead");
+    lines.push("status UI: " + (xrState.hudAnchoredToGeometry ? "on wall " : "floating ") +
+      fmtM(xrState.hudWallDist) + "m ahead, " + fmtM(xrState.hudWidth || 0) +
+      "m wide, whole panel " + (xrState.hudClear ? "clear" : "NOT clear"));
   }
   if (room.note) lines.push(room.note);
   lines.push("legend: green=floor orange=wall cyan=table");
@@ -1329,72 +1414,176 @@ var hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 160 / 512),
 hudMesh.renderOrder = 15; hudMesh.visible = false; hudMesh.frustumCulled = false;
 scene.add(hudMesh);
 var hudSprite = hudMesh;   // legacy alias: visibility toggles use this name
-/* Mount the status panel on the wall/boundary directly in front of
-   the player: nearest floor-outline edge (or a substantial wall
-   segment closer than it) along the starting facing direction, just
-   inside the surface, flat against it, above portal-dome height.
-   Falls back to a point 2.7m ahead when no geometry is known yet;
-   xrState.hudAnchoredToGeometry tracks whether a real wall was used
-   so it re-anchors when room geometry arrives. */
+/* Mount the status panel flat on a wall in front of the player,
+   COMPLETELY visible: the whole panel rectangle — not just its
+   center — must fit on one wall span with margin, must not be
+   sliced by a perpendicular wall (the closet side), and the player
+   must see both corners and the center without any wall in between.
+   The old version centered the panel on the forward ray's wall hit
+   and never checked its width against the room, so in a room with a
+   closet bump part of the panel disappeared into/behind the closet.
+   Now every outline edge and substantial wall segment is a
+   candidate span; the center slides along the span and the panel
+   shrinks if needed until the whole rectangle clears. Candidates
+   are scored (straight ahead, readable size/distance) and tested
+   best-first. Falls back to a floating panel that passes the same
+   visibility tests, then to a point ahead when no geometry is known. */
 function positionHudOnWall(pos, fwd) {
-  function rayHit(ax, az, bx, bz) {
-    var sx = bx - ax, sz = bz - az;
-    var denom = fwd.x * sz - fwd.z * sx;
-    if (Math.abs(denom) < 1e-9) return -1;
-    var qx = ax - pos.x, qz = az - pos.z;
-    var t = (qx * sz - qz * sx) / denom;
-    var u = (qx * fwd.z - qz * fwd.x) / denom;
-    return (t >= 0.55 && u >= 0 && u <= 1) ? t : -1;
-  }
-  var hit = null;   // {t, x, z, inX, inZ, maxY}
+  var spans = [];   // {ax,az,tx,tz,len,inX,inZ,minY,maxY,src}
+  var i, w;
   if (layout.floorPoly && layout.floorPoly.length >= 3) {
     var poly = layout.floorPoly;
-    for (var i = 0; i < poly.length; i++) {
+    for (i = 0; i < poly.length; i++) {
       var a = poly[i], b = poly[(i + 1) % poly.length];
-      var t = rayHit(a.x, a.z, b.x, b.z);
-      if (t < 0 || (hit && t >= hit.t)) continue;
+      var elen = Math.hypot(b.x - a.x, b.z - a.z);
+      if (elen < 0.55) continue;
       var n = edgeInwardNormal(a.x, a.z, b.x, b.z, poly);
-      hit = { t: t, x: pos.x + fwd.x * t, z: pos.z + fwd.z * t,
-              inX: n.x, inZ: n.z, maxY: 0 };
+      spans.push({ ax: a.x, az: a.z, tx: (b.x - a.x) / elen,
+        tz: (b.z - a.z) / elen, len: elen, inX: n.x, inZ: n.z,
+        minY: -Infinity, maxY: Infinity, src: 0 });
     }
   }
-  for (var wi = 0; wi < layout.wallSegments.length; wi++) {
-    var w = layout.wallSegments[wi];
+  for (i = 0; i < layout.wallSegments.length; i++) {
+    w = layout.wallSegments[i];
     var wlen = Math.hypot(w.bx - w.ax, w.bz - w.az);
-    if (wlen < 0.9 || w.maxY < layout.floorY + 1.25) continue;
-    var wt = rayHit(w.ax, w.az, w.bx, w.bz);
-    if (wt < 0) continue;
-    // a wall segment only beats the outline edge if clearly closer
-    // (an interior partition in front of the player); otherwise the
-    // outline is the room boundary and wins
-    if (hit && wt > hit.t - 0.25) continue;
-    var wex = (w.bx - w.ax) / wlen, wez = (w.bz - w.az) / wlen;
-    var wnx = -wez, wnz = wex;
-    if (wnx * fwd.x + wnz * fwd.z > 0) { wnx = -wnx; wnz = -wnz; }
-    hit = { t: wt, x: pos.x + fwd.x * wt, z: pos.z + fwd.z * wt,
-            inX: wnx, inZ: wnz, maxY: w.maxY };
+    if (wlen < 0.55 || w.maxY < layout.floorY + 1.15) continue;
+    if (w.label === "door" || w.label === "window") continue;
+    var wtx = (w.bx - w.ax) / wlen, wtz = (w.bz - w.az) / wlen;
+    var wnx = -wtz, wnz = wtx;
+    var midX = (w.ax + w.bx) / 2, midZ = (w.az + w.bz) / 2;
+    if (wnx * (pos.x - midX) + wnz * (pos.z - midZ) < 0) { wnx = -wnx; wnz = -wnz; }
+    spans.push({ ax: w.ax, az: w.az, tx: wtx, tz: wtz, len: wlen,
+      inX: wnx, inZ: wnz, minY: w.minY, maxY: w.maxY, src: 0.04 });
   }
-  var dist, hx, hz, inX, inZ;
-  if (hit) {
-    dist = hit.t; inX = hit.inX; inZ = hit.inZ;
-    hx = hit.x + inX * 0.035; hz = hit.z + inZ * 0.035;
+  function panelY(width, minY, maxY) {
+    var panelH = width * 160 / 512;
+    var y = clamp(pos.y + 0.02, layout.floorY + 1.28, layout.floorY + 1.68);
+    if (isFinite(maxY)) y = Math.min(y, maxY - panelH / 2 - 0.03);
+    if (isFinite(minY) && minY > layout.floorY + 0.5) {
+      y = Math.max(y, minY + panelH / 2 + 0.03);
+    }
+    if (y - panelH / 2 < layout.floorY + 0.72) return -1;
+    if (isFinite(maxY) && y + panelH / 2 > maxY - 0.01) return -1;
+    return y;
+  }
+  /* Whole-rectangle visibility: corners inside the floor outline,
+     panel span not sliced by a wall, sightlines to corners+center
+     crossing no wall and staying inside the outline. */
+  function panelClear(cx, cz, tx, tz, width, y) {
+    var half = width / 2, panelH = width * 160 / 512;
+    var yLow = y - panelH / 2, yHigh = y + panelH / 2;
+    var c1x = cx - tx * half, c1z = cz - tz * half;
+    var c2x = cx + tx * half, c2z = cz + tz * half;
+    if (layout.floorPoly && layout.floorPoly.length >= 3) {
+      if (!pointInPolyTol(c1x, c1z, layout.floorPoly, 0.03)) return false;
+      if (!pointInPolyTol(c2x, c2z, layout.floorPoly, 0.03)) return false;
+      if (!segmentInsidePoly(pos.x, pos.z, c1x, c1z, layout.floorPoly, 0.04)) return false;
+      if (!segmentInsidePoly(pos.x, pos.z, c2x, c2z, layout.floorPoly, 0.04)) return false;
+    }
+    if (segmentCrossesWall(c1x, c1z, c2x, c2z, yLow, yHigh, 0.015)) return false;
+    if (segmentCrossesWall(pos.x, pos.z, c1x, c1z, yLow, yHigh, 0.07)) return false;
+    if (segmentCrossesWall(pos.x, pos.z, c2x, c2z, yLow, yHigh, 0.07)) return false;
+    if (segmentCrossesWall(pos.x, pos.z, cx, cz, yLow, yHigh, 0.07)) return false;
+    return true;
+  }
+  // generate scored options (span × width × center-along-span), then
+  // test best-first so the first fully-visible one wins
+  var options = [];
+  for (var si = 0; si < spans.length; si++) {
+    var sp = spans[si];
+    // desired center: where the forward ray meets this span's line,
+    // else the span point closest to straight ahead
+    var denom = fwd.x * sp.tz - fwd.z * sp.tx;
+    var sWant;
+    if (Math.abs(denom) > 1e-9) {
+      var qx = sp.ax - pos.x, qz = sp.az - pos.z;
+      var rayT = Math.max((qx * sp.tz - qz * sp.tx) / denom, 0);
+      sWant = (pos.x + fwd.x * rayT - sp.ax) * sp.tx +
+              (pos.z + fwd.z * rayT - sp.az) * sp.tz;
+    } else {
+      sWant = (pos.x - sp.ax) * sp.tx + (pos.z - sp.az) * sp.tz;
+    }
+    var approxDist = Math.hypot(sp.ax + sp.tx * clamp(sWant, 0, sp.len) - pos.x,
+                                sp.az + sp.tz * clamp(sWant, 0, sp.len) - pos.z);
+    var baseWidth = clamp(approxDist * 0.30, 0.52, 1.05) * WS;
+    var widths = [baseWidth, baseWidth * 0.82, baseWidth * 0.66, 0.46];
+    for (var wi2 = 0; wi2 < widths.length; wi2++) {
+      var width = widths[wi2];
+      if (width < 0.42) continue;
+      var half = width / 2, margin = 0.045;
+      var sMin = half + margin, sMax = sp.len - half - margin;
+      if (sMax < sMin) continue;      // whole panel must fit the span
+      var y = panelY(width, sp.minY, sp.maxY);
+      if (y < 0) continue;
+      var sVals = [clamp(sWant, sMin, sMax)];
+      for (var s = sMin; s <= sMax + 0.001; s += 0.09) sVals.push(Math.min(s, sMax));
+      for (var vi = 0; vi < sVals.length; vi++) {
+        var sv = sVals[vi];
+        var cx = sp.ax + sp.tx * sv + sp.inX * 0.035;
+        var cz = sp.az + sp.tz * sv + sp.inZ * 0.035;
+        var dx = cx - pos.x, dz = cz - pos.z;
+        var dist = Math.hypot(dx, dz);
+        if (dist < 0.95 || dist > 6.5) continue;
+        var ahead = (dx * fwd.x + dz * fwd.z) / dist;
+        if (ahead < 0.45) continue;   // must be in front of the player
+        var facing = (sp.inX * -dx + sp.inZ * -dz) / dist;
+        if (facing < 0.38) continue;  // not edge-on to the player
+        var score = Math.acos(clamp(ahead, -1, 1)) * 2.4 +
+          Math.abs(dist - 2.9) * 0.16 + (1.0 - width) * 0.55 +
+          Math.max(0, 0.75 - facing) * 0.8 + sp.src;
+        options.push({ score: score, cx: cx, cz: cz, tx: sp.tx, tz: sp.tz,
+          inX: sp.inX, inZ: sp.inZ, width: width, y: y, dist: dist });
+      }
+    }
+  }
+  options.sort(function (p, q) { return p.score - q.score; });
+  var chosen = null;
+  for (i = 0; i < options.length && i < 400; i++) {
+    var op = options[i];
+    if (panelClear(op.cx, op.cz, op.tx, op.tz, op.width, op.y)) { chosen = op; break; }
+  }
+  if (!chosen) {
+    // floating fallback: same whole-panel visibility tests, in the
+    // open room ahead of the player, shrinking until it clears
+    var rightX = -fwd.z, rightZ = fwd.x;
+    var dists = [2.6, 2.2, 1.85, 1.55];
+    for (var di = 0; di < dists.length && !chosen; di++) {
+      var fdist = dists[di];
+      var fwidth = clamp(fdist * 0.30, 0.52, 1.05) * WS;
+      for (var shrink = 0; shrink < 3 && !chosen; shrink++) {
+        var fw = fwidth * [1, 0.82, 0.66][shrink];
+        var fy2 = panelY(fw, -Infinity, Infinity);
+        if (fy2 < 0) continue;
+        var fcx = pos.x + fwd.x * fdist, fcz = pos.z + fwd.z * fdist;
+        if (panelClear(fcx, fcz, rightX, rightZ, fw, fy2)) {
+          chosen = { cx: fcx, cz: fcz, inX: -fwd.x, inZ: -fwd.z,
+            width: fw, y: fy2, dist: fdist, floating: true };
+        }
+      }
+    }
+  }
+  var dist2, hx, hz, inX, inZ, width2, y2, anchored, clear;
+  if (chosen) {
+    dist2 = chosen.dist; hx = chosen.cx; hz = chosen.cz;
+    inX = chosen.inX; inZ = chosen.inZ; width2 = chosen.width; y2 = chosen.y;
+    anchored = !chosen.floating; clear = true;
   } else {
-    dist = 2.7; inX = -fwd.x; inZ = -fwd.z;
-    hx = pos.x + fwd.x * dist; hz = pos.z + fwd.z * dist;
+    dist2 = 2.7; inX = -fwd.x; inZ = -fwd.z;
+    hx = pos.x + fwd.x * dist2; hz = pos.z + fwd.z * dist2;
+    width2 = clamp(dist2 * 0.30, 0.52, 1.05) * WS;
+    y2 = clamp(pos.y + 0.02, layout.floorY + 1.28, layout.floorY + 1.68);
+    anchored = false; clear = false;
   }
-  var y = clamp(pos.y + 0.02, layout.floorY + 1.28, layout.floorY + 1.68);
-  if (hit && hit.maxY) {
-    y = clamp(Math.min(y, hit.maxY - 0.22), layout.floorY + 1.05, layout.floorY + 1.68);
-  }
-  var width = clamp(dist * 0.30, 0.52, 1.05) * WS;
-  hudMesh.scale.set(width, width, 1);
-  hudMesh.position.set(hx, y, hz);
-  hudMesh.lookAt(hx + inX, y, hz + inZ);
+  hudMesh.scale.set(width2, width2, 1);
+  hudMesh.position.set(hx, y2, hz);
+  hudMesh.lookAt(hx + inX, y2, hz + inZ);
   if (typeof xrState !== "undefined") {
-    xrState.hudWallDist = dist;
-    xrState.hudAnchoredToGeometry = !!hit;
+    xrState.hudWallDist = dist2;
+    xrState.hudAnchoredToGeometry = anchored;
+    xrState.hudWidth = width2;
+    xrState.hudClear = clear;
   }
-  return !!hit;
+  return anchored;
 }
 var hudDirty = true;
 function drawWorldHud() {
@@ -3366,7 +3555,7 @@ var xrState = {
   supported: false, session: null, layoutPlaced: false,
   planesSeen: 0, meshesSeen: 0, floorFound: false, furnitureFound: 0,
   mappingNote: "", startedAtMs: 0, playerPos: null, fwd: null,
-  hudWallDist: 0, hudAnchoredToGeometry: false
+  hudWallDist: 0, hudAnchoredToGeometry: false, hudWidth: 0, hudClear: false
 };
 function setXrStatus(msg) { xrStatusEl.textContent = msg; }
 function xrErrorText(err) {
@@ -3515,6 +3704,7 @@ function clearRoomRecords() {
   room.planeLabels = {}; room.meshLabels = {};
   room.floorPoly = null; room.floorBounds = null;
   xrState.hudWallDist = 0; xrState.hudAnchoredToGeometry = false;
+  xrState.hudWidth = 0; xrState.hudClear = false;
   layout.floorPoly = null; layout.wallSegments = [];
 }
 function onXRStarted() {
@@ -3730,21 +3920,25 @@ function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
    face sits just inside that boundary and the dome opens into the
    room.
    Non-rectangular-room rules (the closet fix):
-   - When a floor outline is known, candidates come ONLY from outline
-     edges, each with its single true inward normal from the winding.
-     Wall segments are not candidates: closet interior walls, door
-     planes and segments lying outside the outline used to win and put
-     a dome where the player could not see it.
-   - Whole-footprint-in-bounds is a hard test. Route/sightline
-     blockage, a diameter that wraps a corner, furniture in the dome,
-     facing away from the player, and sitting much closer or farther
-     than the desired spot (closet bump / closet alcove) are heavy
-     scoring penalties, so a clean far-wall spot wins over a merely
-     nearer closet wall.
-   - Scoring prefers the far wall over a closer closet bump.
-   If no boundary spot keeps the whole dome in bounds, the portal
-   stands fully inside the room facing the hoard. Without detected
-   geometry it keeps its desired spot. */
+   - Candidates come from floor-outline edges (true inward normal
+     from the winding) AND from detected wall segments. Wall
+     candidates matter because the floor outline can span the full
+     rectangle over the closet footprint: then the only boundary
+     line on the player's side of the closet is its front wall
+     segment, which is a perfectly good visible portal wall.
+   - Hard tests, no scoring trade-offs: whole footprint inside the
+     outline, route/sightlines inside the outline, and — decisive
+     when the outline spans the closet — no wall segment crossing
+     the player's sightlines to the dome, the emerge path, or the
+     raiders' route to the hoard (portalWallClear). A dome inside
+     the closet fails those even when every outline test passes;
+     closet-interior wall candidates fail them too.
+   - Scoring then prefers the far wall over a closer closet bump,
+     a full diameter face on one wall, separation from the other
+     portal, and no furniture inside the dome.
+   If no boundary spot passes, the portal stands fully inside the
+   room at a spot passing the same visibility/route tests. Without
+   detected geometry it keeps its desired spot. */
 function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   var edges = [];
   var i, w;
@@ -3753,13 +3947,15 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     for (i = 0; i < layout.floorPoly.length; i++) {
       var a = layout.floorPoly[i], b = layout.floorPoly[(i + 1) % layout.floorPoly.length];
       var n = edgeInwardNormal(a.x, a.z, b.x, b.z, layout.floorPoly);
-      edges.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, inx: n.x, inz: n.z });
+      edges.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, inx: n.x, inz: n.z, src: 0 });
     }
-  } else {
-    for (i = 0; i < layout.wallSegments.length; i++) {
-      w = layout.wallSegments[i];
-      edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, inx: 0, inz: 0 });
-    }
+  }
+  for (i = 0; i < layout.wallSegments.length; i++) {
+    w = layout.wallSegments[i];
+    if (w.label === "door" || w.label === "window") continue;
+    if (w.minY > layout.floorY + 0.30 || w.maxY < layout.floorY + 0.60) continue;
+    if (Math.hypot(w.bx - w.ax, w.bz - w.az) < 0.65) continue;
+    edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, inx: 0, inz: 0, src: 0.05 });
   }
   if (!edges.length) {
     var fbDir = new THREE.Vector3(hoard.x - desired.x, 0, hoard.z - desired.z);
@@ -3779,15 +3975,18 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
       var t = sIdx / steps;
       var px = ed.ax + ex * t, pz = ed.az + ez * t;
       var endDist = Math.min(t, 1 - t) * len;   // distance to nearest corner
-      var signs = hasPoly ? [1] : [1, -1];
+      var signs = ed.src === 0 ? [1] : [1, -1];
       for (var signI = 0; signI < signs.length; signI++) {
         var inx, inz;
-        if (hasPoly) { inx = ed.inx; inz = ed.inz; }
+        if (ed.src === 0) { inx = ed.inx; inz = ed.inz; }
         else {
           inx = -(ez / len) * signs[signI]; inz = (ex / len) * signs[signI];
         }
+        // dome must open generally toward the player, not into a wall
+        if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) continue;
+        if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) continue;
         if (!portalFootprintClear(px, pz, inx, inz)) continue;
-        var route = portalRouteClear(px, pz, inx, inz, hoard, playerPos);
+        if (!portalRouteClear(px, pz, inx, inz, hoard, playerPos)) continue;
         var fullFace = endDist >= R * 0.92;
         var score = Math.hypot(px - desired.x, pz - desired.z);
         var dHoard = Math.hypot(px - hoard.x, pz - hoard.z);
@@ -3822,8 +4021,8 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         for (var q = 0; q < probes.length; q++) {
           if (pointInObstacle(probes[q][0], probes[q][1], 0.03)) blocked++;
         }
-        var effScore = score + blocked * 2.5 +
-          (route ? 0 : 4.0) + (fullFace ? 0 : 0.55);
+        var effScore = score + blocked * 2.5 + ed.src +
+          (fullFace ? 0 : 0.55);
         if (effScore < bestScore) {
           bestScore = effScore;
           best = {
@@ -3835,9 +4034,39 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     }
   }
   if (best) return best;
-  // no boundary spot keeps the whole dome in bounds: stand it fully
-  // inside the room (guaranteed-inside point) facing the hoard
+  // No boundary spot passed: stand the dome fully inside the room,
+  // at the spot nearest the desired one that passes the SAME
+  // footprint / wall-sightline / route tests (the old fallback took
+  // the nearest interior point, which in a rectangle-spanning floor
+  // outline could itself be inside the closet).
   var c = desired.clone();
+  var searchBest = null, searchScore = 1e9;
+  for (var gx = -2.6; gx <= 2.61; gx += 0.13) {
+    for (var gz = -2.6; gz <= 2.61; gz += 0.13) {
+      var cx2 = desired.x + gx, cz2 = desired.z + gz;
+      var ddx = hoard.x - cx2, ddz = hoard.z - cz2;
+      var ddl = Math.hypot(ddx, ddz);
+      if (ddl < 0.9) continue;
+      ddx /= ddl; ddz /= ddl;
+      var bx2 = cx2 - ddx * 0.04, bz2 = cz2 - ddz * 0.04;
+      if (!portalFootprintClear(bx2, bz2, ddx, ddz)) continue;
+      if (!portalWallClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
+      if (!portalRouteClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
+      var sScore = Math.hypot(gx, gz);
+      if (otherPortal) {
+        var dO = Math.hypot(cx2 - otherPortal.x, cz2 - otherPortal.z);
+        if (dO < 1.4) sScore += (1.4 - dO) * 3;
+      }
+      if (sScore < searchScore) {
+        searchScore = sScore;
+        searchBest = { x: cx2, z: cz2, dx: ddx, dz: ddz };
+      }
+    }
+  }
+  if (searchBest) {
+    return { pos: new THREE.Vector3(searchBest.x, layout.floorY, searchBest.z),
+             dir: new THREE.Vector3(searchBest.dx, 0, searchBest.dz) };
+  }
   if (hasPoly) {
     var insidePt = interiorPointNear(desired.x, desired.z, layout.floorPoly, R * 0.95);
     c.x = insidePt.x; c.z = insidePt.z;
@@ -3990,6 +4219,11 @@ function maybeReplaceLayout() {
     // center already sits 0.04m inside the wall line it attached to)
     if (!portalFootprintClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z)) invalid = true;
     if (!portalRouteClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
+          layout.hoard, xrState.playerPos)) invalid = true;
+    // walls arrived/refined after placement may reveal a dome that is
+    // actually inside/behind the closet even though the floor
+    // outline spans it — that layout is invalid and re-placed
+    if (!portalWallClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
           layout.hoard, xrState.playerPos)) invalid = true;
     if (pointInObstacle(pp.x + pd.x * 0.27, pp.z + pd.z * 0.27, 0.09)) invalid = true;
   }
@@ -4264,20 +4498,53 @@ function rebuildRoomModel() {
       minZ: room.floorBounds.minZ + 0.12,
       maxZ: room.floorBounds.maxZ - 0.12 };
   }
-  // walls from vertical planes: segment = farthest polygon corners in XZ
+  // Walls from vertical planes: segments are the polygon's own
+  // near-horizontal edges projected to XZ (bottom/top edges trace
+  // the wall line, including around a closet bump). The old
+  // farthest-corners segment cut diagonally across L-shaped wall
+  // planes, inventing a barrier through the room and missing the
+  // real closet front/side lines placement now relies on.
   var walls = [];
-  room.planeRecords.forEach(function (rec) {
-    if (rec.kind !== "wall") return;
-    var best = null, bestD = 0;
-    for (var i = 0; i < rec.pts.length; i++) {
-      for (var j = i + 1; j < rec.pts.length; j++) {
-        var d = dist2XZ(rec.pts[i].x, rec.pts[i].z, rec.pts[j].x, rec.pts[j].z);
-        if (d > bestD) { bestD = d; best = [rec.pts[i], rec.pts[j]]; }
+  function addWallSeg(ax, az, bx, bz, rec) {
+    for (var k = 0; k < walls.length; k++) {
+      var e = walls[k];
+      var same = Math.hypot(ax - e.ax, az - e.az) < 0.07 &&
+                 Math.hypot(bx - e.bx, bz - e.bz) < 0.07;
+      var flip = Math.hypot(ax - e.bx, az - e.bz) < 0.07 &&
+                 Math.hypot(bx - e.ax, bz - e.az) < 0.07;
+      if (same || flip) {
+        e.minY = Math.min(e.minY, rec.aabb.minY);
+        e.maxY = Math.max(e.maxY, rec.aabb.maxY);
+        return;
       }
     }
-    if (!best || bestD < 0.04) return;
-    walls.push({ ax: best[0].x, az: best[0].z, bx: best[1].x, bz: best[1].z,
+    walls.push({ ax: ax, az: az, bx: bx, bz: bz,
       minY: rec.aabb.minY, maxY: rec.aabb.maxY, label: rec.label || "wall" });
+  }
+  room.planeRecords.forEach(function (rec) {
+    if (rec.kind !== "wall") return;
+    var added = 0;
+    for (var i = 0; i < rec.pts.length; i++) {
+      var p = rec.pts[i], q = rec.pts[(i + 1) % rec.pts.length];
+      var xzLen = Math.hypot(q.x - p.x, q.z - p.z);
+      if (xzLen < 0.28) continue;
+      if (Math.abs(q.y - p.y) > 0.45 * xzLen + 0.05) continue;  // side edge
+      addWallSeg(p.x, p.z, q.x, q.z, rec);
+      added++;
+    }
+    if (!added) {
+      // unordered/degenerate polygon: farthest corners as before
+      var best = null, bestD = 0;
+      for (var i2 = 0; i2 < rec.pts.length; i2++) {
+        for (var j = i2 + 1; j < rec.pts.length; j++) {
+          var d = dist2XZ(rec.pts[i2].x, rec.pts[i2].z, rec.pts[j].x, rec.pts[j].z);
+          if (d > bestD) { bestD = d; best = [rec.pts[i2], rec.pts[j]]; }
+        }
+      }
+      if (best && bestD >= 0.04) {
+        addWallSeg(best[0].x, best[0].z, best[1].x, best[1].z, rec);
+      }
+    }
   });
   layout.wallSegments = walls;
   // furniture colliders
@@ -4323,8 +4590,12 @@ function rebuildRoomModel() {
   rebuildDebugStatic();
   if (debugOn) drawDebugPanel();
   maybeReplaceLayout();
+  // Re-anchor the status panel whenever geometry refines, not only
+  // when it never anchored: a panel placed against the floor outline
+  // before the closet walls arrived can be clipped by them, and the
+  // whole-rectangle fit must be re-checked against the new walls.
   if (xrState.layoutPlaced && xrState.playerPos && xrState.fwd &&
-      layout.floorPoly && !xrState.hudAnchoredToGeometry) {
+      (layout.floorPoly || layout.wallSegments.length)) {
     positionHudOnWall(xrState.playerPos, xrState.fwd);
   }
 }
@@ -4519,9 +4790,11 @@ function animate(nowMs, frame) {
       var hasGeometry = xrState.planesSeen > 0 || xrState.meshesSeen > 0;
       var hasFloor = !!(layout.floorPoly && layout.floorPoly.length >= 3);
       var poseReady = cp.lengthSq() > 0.01 || xrFramesWaited > 90;
-      // Prefer placing against the real floor outline (which carries
-      // the closet notch) over placing early against partial geometry
-      if (poseReady && hasFloor && waitedMs > 1000) {
+      // Prefer placing against the real floor outline AND the wall
+      // segments (which trace the closet even when the outline spans
+      // it) over placing early against partial geometry
+      if (poseReady && hasFloor && waitedMs > 1000 &&
+          (layout.wallSegments.length > 0 || waitedMs > 3000)) {
         placeXRLayout(false);
       } else if (poseReady && hasGeometry && waitedMs > 4000) {
         placeXRLayout(false);
@@ -4619,6 +4892,7 @@ window.__dragonRoomDebug = {
   pointInPoly: pointInPoly, edgeInwardNormal: edgeInwardNormal,
   segmentInsidePoly: segmentInsidePoly, reflexWaypoints: reflexWaypoints,
   portalFootprintClear: portalFootprintClear, portalRouteClear: portalRouteClear,
+  portalWallClear: portalWallClear, segmentCrossesWall: segmentCrossesWall,
   snapPortalToBoundary: snapPortalToBoundary, positionHudOnWall: positionHudOnWall,
   hudMesh: hudMesh, CFG: CFG, TYPES: TYPES,
   get debugOn() { return debugOn; }
