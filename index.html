@@ -97,7 +97,7 @@
     .btnRow { margin-top:10px; } button { min-height:42px; padding:9px 14px; font-size:14px; }
   }
 
-  #dhLog { position:fixed; z-index:58; left:12px; bottom:12px; width:min(560px,92vw);
+  #dhLog { display:none; position:fixed; z-index:58; left:12px; bottom:12px; width:min(560px,92vw);
     max-height:34vh; overflow:hidden; background:rgba(4,18,24,.88);
     border:1px solid rgba(94,220,255,.55); border-radius:10px; padding:8px 10px;
     font:11px/1.45 ui-monospace,Menlo,Consolas,monospace; color:#c9f2ff;
@@ -239,7 +239,8 @@ function dhErr(where, err) {
   dhLog("ERROR " + msg + (err && err.stack ? " | " +
     String(err.stack).split("\n").slice(0, 3).join(" <- ") : ""));
   var b = document.getElementById("errBox");
-  if (b) { b.style.display = "block"; b.textContent = "[DH] " + msg; }
+  if (b) { b.textContent = "[DH] " + msg;
+    b.style.display = (typeof debugOn !== "undefined" && debugOn) ? "block" : "none"; }
 }
 window.addEventListener("error", function (e) {
   dhErr("window.onerror", e.error || e.message || e.type);
@@ -755,12 +756,33 @@ function segSegIntersect(ax, az, bx, bz, cx, cz, dx, dz) {
    wall plane a couple of cm inside the floor outline is crossed
    just before the endpoint — neither is "behind a wall". A closet
    front crossing the middle of the segment always counts. */
+/* Only true full-height walls are hard occluders. Quest Space Setup
+   exposes furniture as boxes whose vertical faces arrive as vertical
+   planes; treating a couch/desk front (or a door/window rectangle
+   coplanar with its wall) as an opaque barrier rejected EVERY portal
+   candidate in a furnished room (sightlines and raider routes cross
+   furniture faces constantly). Furniture still collides via
+   obstacles/collideCircleWithRoom; it just cannot veto placement. */
+function isHardWallSegment(w) {
+  var l = (w.label || "").toLowerCase();
+  if (l !== "" && l !== "wall") return false;
+  if ((w.maxY - w.minY) < 1.25) return false;
+  if (w.maxY < layout.floorY + 1.25) return false;
+  return true;
+}
+function hardWallCount() {
+  var n = 0;
+  for (var i = 0; i < layout.wallSegments.length; i++)
+    if (isHardWallSegment(layout.wallSegments[i])) n++;
+  return n;
+}
 function segmentCrossesWall(ax, az, bx, bz, yLow, yHigh, endClear) {
   var len = Math.hypot(bx - ax, bz - az);
   if (len < 1e-6) return false;
   var ec = endClear == null ? 0.07 : endClear;
   for (var i = 0; i < layout.wallSegments.length; i++) {
     var w = layout.wallSegments[i];
+    if (!isHardWallSegment(w)) continue;
     if (w.maxY <= yLow || w.minY >= yHigh) continue;
     var hit = segSegIntersect(ax, az, bx, bz, w.ax, w.az, w.bx, w.bz);
     if (!hit) continue;
@@ -777,8 +799,9 @@ function segmentCrossesWall(ax, az, bx, bz, yLow, yHigh, endClear) {
    fails on at least one), the emerge path and diameter must not be
    sliced by a perpendicular wall (closet side), and raiders must be
    able to walk exit->hoard without crossing a wall. Hard test. */
-function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
-  if (!layout.wallSegments.length) return true;
+function portalWallViolationDetail(px, pz, inx, inz, hoard, playerPos) {
+  var det = { sight: 0, route: 0, slice: 0, total: 0 };
+  if (!layout.wallSegments.length) return det;
   var R = CFG.portalRadius, tx = -inz, tz = inx;
   var yLow = layout.floorY + 0.03, yHigh = layout.floorY + R;
   var targets = [
@@ -789,20 +812,24 @@ function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
   ];
   for (var i = 0; i < targets.length; i++) {
     if (segmentCrossesWall(playerPos.x, playerPos.z,
-        targets[i][0], targets[i][1], yLow, yHigh, 0.07)) return false;
+        targets[i][0], targets[i][1], yLow, yHigh, 0.07)) det.sight++;
   }
   var ex = px + inx * (R + 0.31), ez = pz + inz * (R + 0.31);
-  if (segmentCrossesWall(ex, ez, hoard.x, hoard.z, yLow, yHigh, 0.07)) return false;
+  if (segmentCrossesWall(ex, ez, hoard.x, hoard.z, yLow, yHigh, 0.07)) det.route++;
   // the dome itself must not be sliced by a wall through its footprint
   if (segmentCrossesWall(px + inx * 0.04, pz + inz * 0.04, ex, ez,
-      yLow, yHigh, 0.03)) return false;
+      yLow, yHigh, 0.03)) det.slice++;
   if (segmentCrossesWall(targets[1][0], targets[1][1],
-      targets[2][0], targets[2][1], yLow, yHigh, 0.03)) return false;
+      targets[2][0], targets[2][1], yLow, yHigh, 0.03)) det.slice++;
   if (segmentCrossesWall(ex, ez, targets[1][0], targets[1][1],
-      yLow, yHigh, 0.03)) return false;
+      yLow, yHigh, 0.03)) det.slice++;
   if (segmentCrossesWall(ex, ez, targets[2][0], targets[2][1],
-      yLow, yHigh, 0.03)) return false;
-  return true;
+      yLow, yHigh, 0.03)) det.slice++;
+  det.total = det.sight + det.route + det.slice;
+  return det;
+}
+function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
+  return portalWallViolationDetail(px, pz, inx, inz, hoard, playerPos).total === 0;
 }
 /* Reflex (concave) vertices of the outline — the inside corners of a
    closet notch — each with a waypoint offset into the room. Raiders
@@ -1062,7 +1089,7 @@ function disposeDebugChildren(group) {
     group.remove(c);
     c.traverse(function (n) {
       if (n.geometry) n.geometry.dispose();
-      if (n.material) n.material.dispose();
+      if (n.material) { if (n.material.map) n.material.map.dispose(); n.material.dispose(); }
     });
   }
 }
@@ -1201,7 +1228,29 @@ function rebuildDebugStatic() {
     var pts = layout.floorPoly.map(function (p) {
       return new THREE.Vector3(p.x, fy + 0.02, p.z);
     });
+    // translucent fill so the outline reads as a surface, not a wire
+    var fillPts = layout.floorPoly.map(function (p) {
+      return new THREE.Vector3(p.x, fy + 0.015, p.z);
+    });
+    var fverts = polygonTriangles(fillPts);
+    var fgeo = new THREE.BufferGeometry();
+    fgeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(fverts), 3));
+    var ffill = new THREE.Mesh(fgeo, new THREE.MeshBasicMaterial({ color: 0x2eff7a,
+      transparent: true, opacity: 0.10, side: THREE.DoubleSide, depthWrite: false }));
+    ffill.renderOrder = 19; ffill.frustumCulled = false;
+    debugStaticGroup.add(ffill);
     debugStaticGroup.add(debugLine(pts, 0x2eff7a, 1, true));
+    // corner posts + rings: outline vertices readable from across the room
+    for (var cpi = 0; cpi < pts.length; cpi++) {
+      debugStaticGroup.add(debugLine([pts[cpi],
+        new THREE.Vector3(pts[cpi].x, fy + 0.35, pts[cpi].z)], 0x2eff7a, 0.85, false));
+      debugStaticGroup.add(debugRing(pts[cpi].x, pts[cpi].z, 0.07, 0x2eff7a, fy + 0.03));
+    }
+    var fcen = polyCentroid(layout.floorPoly);
+    if (!pointInPoly(fcen.x, fcen.z, layout.floorPoly)) fcen = layout.floorPoly[0];
+    var flabel = dhLabelSprite("FLOOR " + layout.floorPoly.length + "pts", "#2eff7a", 0.42);
+    flabel.position.set(fcen.x, fy + 0.32, fcen.z);
+    debugStaticGroup.add(flabel);
   }
   if (room.source !== "preview" && room.source !== "waiting" &&
       !(layout.floorPoly && layout.floorPoly.length >= 3)) {
@@ -1227,10 +1276,27 @@ function rebuildDebugStatic() {
   }
   for (var wi = 0; wi < layout.wallSegments.length; wi++) {
     var w = layout.wallSegments[wi];
+    var hard = isHardWallSegment(w);
+    // orange = hard wall (blocks placement); grey/yellow = furniture
+    // face / door / window segment (drawn, but cannot veto placement)
+    var wcol = hard ? 0xff8c2e : (w.label === "door" || w.label === "window" ? 0xffe14d : 0x9aa7b1);
     debugStaticGroup.add(debugLine([
       new THREE.Vector3(w.ax, w.minY, w.az), new THREE.Vector3(w.bx, w.minY, w.bz),
       new THREE.Vector3(w.bx, w.maxY, w.bz), new THREE.Vector3(w.ax, w.maxY, w.az)],
-      0xff8c2e, 1, true));
+      wcol, hard ? 1 : 0.75, true));
+    // floor-level trace: where the segment sits in plan view
+    debugStaticGroup.add(debugLine([
+      new THREE.Vector3(w.ax, fy + 0.04, w.az),
+      new THREE.Vector3(w.bx, fy + 0.04, w.bz)], wcol, 0.95, false));
+    if (wi < 24) {
+      var wlabel = dhLabelSprite(
+        (hard ? "WALL" : (w.label || "seg").toUpperCase()) + " " +
+        Math.hypot(w.bx - w.ax, w.bz - w.az).toFixed(1) + "m",
+        hard ? "#ff8c2e" : "#c8d4dc", 0.34);
+      wlabel.position.set((w.ax + w.bx) / 2,
+        Math.min(w.maxY, fy + 1.55) + 0.12, (w.az + w.bz) / 2);
+      debugStaticGroup.add(wlabel);
+    }
   }
   for (var oi = 0; oi < layout.obstacles.length; oi++) {
     debugStaticGroup.add(debugBoxOverlay(layout.obstacles[oi]));
@@ -1248,6 +1314,13 @@ function rebuildDebugStatic() {
       new THREE.Vector3(layout.portals[pi].x, fy, layout.portals[pi].z),
       new THREE.Vector3(layout.portals[pi].x, fy + 1.1, layout.portals[pi].z)],
       portalCols[pi], 0.9, false));
+    // facing arrow: dome opens this way into the room
+    var pd0 = layout.portalDirs[pi];
+    debugStaticGroup.add(debugLine([
+      new THREE.Vector3(layout.portals[pi].x, fy + 0.06, layout.portals[pi].z),
+      new THREE.Vector3(layout.portals[pi].x + pd0.x * (CFG.portalRadius + 0.35),
+        fy + 0.06, layout.portals[pi].z + pd0.z * (CFG.portalRadius + 0.35))],
+      portalCols[pi], 1, false));
   }
   if (typeof xrState !== "undefined" && xrState.playerPos) {
     debugStaticGroup.add(debugRing(xrState.playerPos.x, xrState.playerPos.z,
@@ -1284,7 +1357,9 @@ function debugLines() {
     lines.push("floor outline: " + layout.floorPoly.length + " pts, " +
       reflexWaypoints(layout.floorPoly).length + " concave corner(s)");
   }
-  lines.push("walls: " + layout.wallSegments.length + " segments");
+  lines.push("walls: " + layout.wallSegments.length + " segments (" +
+    hardWallCount() + " hard, " +
+    (layout.wallSegments.length - hardWallCount()) + " furniture/door/window)");
   lines.push("furniture colliders: " + layout.obstacles.length);
   for (var i = 0; i < layout.obstacles.length && i < 8; i++) {
     var o = layout.obstacles[i];
@@ -1325,7 +1400,7 @@ function debugLines() {
       (dhInside === null ? "no-outline" : dhInside ? "YES" : "NO <-- OUTSIDE"));
   }
   if (room.note) lines.push(room.note);
-  lines.push("legend: green=floor orange=wall cyan=table");
+  lines.push("legend: green=floor orange=hard wall grey=furniture face");
   lines.push("magenta=couch/chair yellow=door/window");
   lines.push("blue=room mesh red/yellow=collider box");
   if (typeof G !== "undefined" && G.inXR) {
@@ -1386,6 +1461,10 @@ function toggleDebug(force) {
   debugBtnEl.textContent = "Room debug: " + (debugOn ? "on" : "off");
   debugBtnEl.setAttribute("aria-pressed", debugOn ? "true" : "false");
   debugPanelEl.style.display = debugOn ? "block" : "none";
+  var dhLogEl = document.getElementById("dhLog");
+  if (dhLogEl) dhLogEl.style.display = debugOn ? "block" : "none";
+  var errEl = document.getElementById("errBox");
+  if (errEl) errEl.style.display = debugOn && DH.errors.length ? "block" : "none";
   if (debugOn) { rebuildDebugStatic(); drawDebugPanel(); }
   drawDebugButton();
   if (typeof AudioSys !== "undefined") AudioSys.init();
@@ -1450,12 +1529,13 @@ function debugButtonHit(origin, dir) {
 /* ===== DH debug visuals: beacons, log/FPS/error panels, sanity ===== */
 var dhBeaconGroup = new THREE.Group(); scene.add(dhBeaconGroup);
 var dhPanelGroup = new THREE.Group(); scene.add(dhPanelGroup);
-function dhLabelSprite(text, colorCss) {
+function dhLabelSprite(text, colorCss, scale) {
   var c = document.createElement("canvas"); c.width = 512; c.height = 128;
   var tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   var spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true,
     depthTest: false, depthWrite: false }));
-  spr.scale.set(0.72, 0.18, 1); spr.renderOrder = 65; spr.frustumCulled = false;
+  var sc = scale || 0.72;
+  spr.scale.set(sc, sc * 0.25, 1); spr.renderOrder = 65; spr.frustumCulled = false;
   spr.userData = { canvas: c, tex: tex, text: text, color: colorCss };
   dhDrawLabel(spr, text);
   return spr;
@@ -1499,23 +1579,8 @@ var dhBeacons = {
   portalA: dhBeacon("PORTAL A", 0x37c8e8, "#37c8e8"),
   portalB: dhBeacon("PORTAL B", 0xb46ae8, "#b46ae8"),
   hoard: dhBeacon("HOARD", 0xffd34d, "#ffd34d"),
-  player: dhBeacon("PLAYER", 0xffffff, "#ffffff"),
-  origin: dhBeacon("ORIGIN 0,0", 0xff4dd2, "#ff4dd2")
+  player: dhBeacon("PLAYER", 0xffffff, "#ffffff")
 };
-/* origin axes (X red, Z blue) at world 0,0,0 */
-(function dhAxes() {
-  function axis(to, color) {
-    var geo = new THREE.BufferGeometry().setFromPoints(
-      [new THREE.Vector3(0, 0.02, 0), to]);
-    var line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: color,
-      transparent: true, opacity: 0.9, depthTest: false }));
-    line.renderOrder = 60; line.frustumCulled = false;
-    dhBeaconGroup.add(line);
-  }
-  axis(new THREE.Vector3(1, 0.02, 0), 0xff4444);
-  axis(new THREE.Vector3(0, 0.02, 1), 0x4488ff);
-  axis(new THREE.Vector3(0, 1, 0), 0x44ff88);
-})();
 /* head-locked panels: log (toggle w/ debug), FPS + errors (always) */
 function dhPanel(wPx, hPx, wM, hM) {
   var c = document.createElement("canvas"); c.width = wPx; c.height = hPx;
@@ -1601,7 +1666,6 @@ function dhUpdate(dt, frameEmaMs) {
   dhBeacons.portalA.position.set(layout.portals[0].x, fy, layout.portals[0].z);
   dhBeacons.portalB.position.set(layout.portals[1].x, fy, layout.portals[1].z);
   dhBeacons.hoard.position.set(layout.hoard.x, fy, layout.hoard.z);
-  dhBeacons.origin.position.set(0, fy, 0);
   var playerPos = null;
   if (inXR) {
     renderer.xr.getCamera().getWorldPosition(_dhCamPos);
@@ -1625,7 +1689,7 @@ function dhUpdate(dt, frameEmaMs) {
     layout.floorPoly.length + " pts) — mislocalization or bad outline");
   if (floorBad) dhLogThrottled("floorbad", 5000,
     "SANITY: floorY=" + fy.toFixed(2) + " implausible for local-floor");
-  var keys = ["portalA", "portalB", "hoard", "player", "origin"];
+  var keys = ["portalA", "portalB", "hoard", "player"];
   for (var i = 0; i < keys.length; i++) {
     var b = dhBeacons[keys[i]];
     b.userData.ball.scale.setScalar(pulse);
@@ -1646,7 +1710,7 @@ function dhUpdate(dt, frameEmaMs) {
   /* panels: head-locked in XR; DOM twins cover preview */
   dhLogPanel.mesh.visible = inXR && debugOn;
   dhFpsPanel.mesh.visible = inXR;
-  dhErrPanel.mesh.visible = inXR && DH.errors.length > 0;
+  dhErrPanel.mesh.visible = inXR && debugOn && DH.errors.length > 0;
   if (inXR) {
     dhPlacePanel(dhLogPanel, 0.62, -0.10, -1.45);
     dhPlacePanel(dhFpsPanel, 0.58, 0.40, -1.35);
@@ -1661,16 +1725,20 @@ function dhUpdate(dt, frameEmaMs) {
     DH.dirty = false;
   }
 }
-/* debug ON by default in this build (squeeze/button toggles off) */
-debugOn = true;
-debugGroup.visible = true;
-debugBtnEl.textContent = "Room debug: on";
-debugBtnEl.setAttribute("aria-pressed", "true");
-debugPanelEl.style.display = "block";
+/* debug OFF by default: starting UI unobstructed, no log panel.
+   Enable in MR with a controller squeeze, or point at the
+   "Room debug" button (upper left) and pull the trigger; D key /
+   Room debug button in preview. FPS meter stays always-visible. */
+debugOn = false;
+debugGroup.visible = false;
+debugBtnEl.textContent = "Room debug: off";
+debugBtnEl.setAttribute("aria-pressed", "false");
+debugPanelEl.style.display = "none";
+var dhLogEl0 = document.getElementById("dhLog");
+if (dhLogEl0) dhLogEl0.style.display = "none";
 drawDebugButton();
 rebuildDebugStatic();
-drawDebugPanel();
-dhLog("debug overlays ON by default; beacons through walls; squeeze toggles");
+dhLog("debug OFF by default; squeeze or Room debug button enables log/beacons/geometry");
 dhLog("preview layout hoard=" + dhVec(layout.hoard) + " portalA=" +
       dhVec(layout.portals[0]) + " portalB=" + dhVec(layout.portals[1]));
 
@@ -4122,6 +4190,7 @@ function placementClear(x, z, inset, obstacleMargin) {
   if (pointInObstacle(x, z, obstacleMargin)) return false;
   for (var i = 0; i < layout.wallSegments.length; i++) {
     var w = layout.wallSegments[i];
+    if (!isHardWallSegment(w)) continue;
     if (distToSegment(x, z, w.ax, w.az, w.bx, w.bz).d < inset * 0.92) return false;
   }
   return true;
@@ -4270,6 +4339,7 @@ function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
    detected geometry it keeps its desired spot. */
 function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   var dhSnap = { edges: 0, tested: 0, rejFacing: 0, rejWall: 0,
+                 rejWallSight: 0, rejWallRoute: 0, rejWallSlice: 0,
                  rejFootprint: 0, rejRoute: 0, accepted: 0, tier: "?" };
   DH._snap = dhSnap;
   var edges = [];
@@ -4325,8 +4395,13 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) {
           dhSnap.rejFacing++; continue;
         }
-        if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) {
-          dhSnap.rejWall++; continue;
+        var wdet = portalWallViolationDetail(px, pz, inx, inz, hoard, playerPos);
+        if (wdet.total > 0) {
+          dhSnap.rejWall++;
+          if (wdet.sight) dhSnap.rejWallSight++;
+          if (wdet.route) dhSnap.rejWallRoute++;
+          if (wdet.slice) dhSnap.rejWallSlice++;
+          continue;
         }
         if (!portalFootprintClear(px, pz, inx, inz)) {
           dhSnap.rejFootprint++; continue;
@@ -4386,6 +4461,9 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     DH.lastSnap = "boundary edges=" + dhSnap.edges + " tested=" + dhSnap.tested +
       " rej face/wall/foot/route=" + dhSnap.rejFacing + "/" + dhSnap.rejWall +
       "/" + dhSnap.rejFootprint + "/" + dhSnap.rejRoute +
+      " wallDetail sight/route/slice=" + dhSnap.rejWallSight + "/" +
+      dhSnap.rejWallRoute + "/" + dhSnap.rejWallSlice +
+      " hardWalls=" + hardWallCount() + "/" + layout.wallSegments.length +
       " accepted=" + dhSnap.accepted + " -> " + dhVec(best.pos);
     dhLog("snap " + DH.lastSnap);
     return best;
@@ -4393,7 +4471,10 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   dhLog("snap: NO boundary candidate passed; edges=" + dhSnap.edges +
         " tested=" + dhSnap.tested + " rej face/wall/foot/route=" +
         dhSnap.rejFacing + "/" + dhSnap.rejWall + "/" + dhSnap.rejFootprint +
-        "/" + dhSnap.rejRoute + " desired=" + dhVec(desired) +
+        "/" + dhSnap.rejRoute + " wallDetail sight/route/slice=" +
+        dhSnap.rejWallSight + "/" + dhSnap.rejWallRoute + "/" +
+        dhSnap.rejWallSlice + " hardWalls=" + hardWallCount() + "/" +
+        layout.wallSegments.length + " desired=" + dhVec(desired) +
         " hoard=" + dhVec(hoard) + " player=" + dhVec(playerPos));
   // No boundary spot passed: stand the dome fully inside the room,
   // at the spot nearest the desired one that passes the SAME
@@ -4432,6 +4513,97 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     dhLog("FALLBACK snap: interior-search portal at " + DH.lastSnap);
     return { pos: new THREE.Vector3(searchBest.x, layout.floorY, searchBest.z),
              dir: new THREE.Vector3(searchBest.dx, 0, searchBest.dz) };
+  }
+  /* Relaxed tiers: strict tests vetoed everything (real-room geometry
+     is messier than the tests assume). A portal INSIDE the outline
+     with a scored violation beats an emergency portal outside the
+     room every time. Footprint-inside stays mandatory here. */
+  var relaxBest = null, relaxScore = 1e9, relaxInfo = "";
+  for (var re = 0; re < edges.length; re++) {
+    var red = edges[re];
+    var rex = red.bx - red.ax, rez = red.bz - red.az;
+    var rlen = Math.hypot(rex, rez);
+    if (rlen < 0.05) continue;
+    var rsteps = Math.max(1, Math.round(rlen / 0.09));
+    for (var rs = 0; rs <= rsteps; rs++) {
+      var rt = rs / rsteps;
+      var rpx = red.ax + rex * rt, rpz = red.az + rez * rt;
+      var rsigns = red.src === 0 ? [1] : [1, -1];
+      for (var rsi = 0; rsi < rsigns.length; rsi++) {
+        var rinx, rinz;
+        if (red.src === 0) { rinx = red.inx; rinz = red.inz; }
+        else { rinx = -(rez / rlen) * rsigns[rsi]; rinz = (rex / rlen) * rsigns[rsi]; }
+        if (!portalFootprintClear(rpx, rpz, rinx, rinz)) continue;
+        var rdet = portalWallViolationDetail(rpx, rpz, rinx, rinz, hoard, playerPos);
+        var rRoute = portalRouteClear(rpx, rpz, rinx, rinz, hoard, playerPos);
+        var rFace = rinx * (playerPos.x - rpx) + rinz * (playerPos.z - rpz);
+        var rScore = Math.hypot(rpx - desired.x, rpz - desired.z) +
+          rdet.total * 1.6 + (rRoute ? 0 : 1.2) +
+          Math.max(0, -rFace) * 1.5 + red.src;
+        if (otherPortal) {
+          var rdO = Math.hypot(rpx - otherPortal.x, rpz - otherPortal.z);
+          if (rdO < 1.4) rScore += (1.4 - rdO) * 3;
+        }
+        if (rScore < relaxScore) {
+          relaxScore = rScore;
+          relaxBest = { pos: new THREE.Vector3(rpx + rinx * 0.04, layout.floorY,
+                                               rpz + rinz * 0.04),
+                        dir: new THREE.Vector3(rinx, 0, rinz) };
+          relaxInfo = "wallViol sight/route/slice=" + rdet.sight + "/" +
+            rdet.route + "/" + rdet.slice + " routeClear=" + rRoute;
+        }
+      }
+    }
+  }
+  if (relaxBest) {
+    dhSnap.tier = "relaxed-boundary";
+    DH.stats.fallbackCount++; DH.fallbackFired = true;
+    DH.lastSnap = "relaxed-boundary -> " + dhVec(relaxBest.pos) + " " + relaxInfo;
+    dhLog("FALLBACK snap: RELAXED boundary portal at " + DH.lastSnap);
+    return relaxBest;
+  }
+  if (hasPoly) {
+    // relaxed interior: grid the whole outline, footprint mandatory
+    var gMinX = 1e9, gMaxX = -1e9, gMinZ = 1e9, gMaxZ = -1e9;
+    for (var gi2 = 0; gi2 < layout.floorPoly.length; gi2++) {
+      gMinX = Math.min(gMinX, layout.floorPoly[gi2].x);
+      gMaxX = Math.max(gMaxX, layout.floorPoly[gi2].x);
+      gMinZ = Math.min(gMinZ, layout.floorPoly[gi2].z);
+      gMaxZ = Math.max(gMaxZ, layout.floorPoly[gi2].z);
+    }
+    var gBest = null, gScore = 1e9, gInfo = "";
+    for (var gx2 = gMinX + 0.1; gx2 <= gMaxX - 0.09; gx2 += 0.18) {
+      for (var gz2 = gMinZ + 0.1; gz2 <= gMaxZ - 0.09; gz2 += 0.18) {
+        var gdx = hoard.x - gx2, gdz = hoard.z - gz2;
+        var gdl = Math.hypot(gdx, gdz);
+        if (gdl < 0.9) continue;
+        gdx /= gdl; gdz /= gdl;
+        var gbx = gx2 - gdx * 0.04, gbz = gz2 - gdz * 0.04;
+        if (!portalFootprintClear(gbx, gbz, gdx, gdz)) continue;
+        var gdet = portalWallViolationDetail(gbx, gbz, gdx, gdz, hoard, playerPos);
+        var gRoute = portalRouteClear(gbx, gbz, gdx, gdz, hoard, playerPos);
+        var gs = Math.hypot(gx2 - desired.x, gz2 - desired.z) +
+          gdet.total * 1.6 + (gRoute ? 0 : 1.2);
+        if (otherPortal) {
+          var gdO = Math.hypot(gx2 - otherPortal.x, gz2 - otherPortal.z);
+          if (gdO < 1.4) gs += (1.4 - gdO) * 3;
+        }
+        if (gs < gScore) {
+          gScore = gs;
+          gBest = { pos: new THREE.Vector3(gx2, layout.floorY, gz2),
+                    dir: new THREE.Vector3(gdx, 0, gdz) };
+          gInfo = "wallViol sight/route/slice=" + gdet.sight + "/" +
+            gdet.route + "/" + gdet.slice + " routeClear=" + gRoute;
+        }
+      }
+    }
+    if (gBest) {
+      dhSnap.tier = "relaxed-interior";
+      DH.stats.fallbackCount++; DH.fallbackFired = true;
+      DH.lastSnap = "relaxed-interior -> " + dhVec(gBest.pos) + " " + gInfo;
+      dhLog("FALLBACK snap: RELAXED interior portal at " + DH.lastSnap);
+      return gBest;
+    }
   }
   dhSnap.tier = "last-resort";
   DH.stats.fallbackCount++; DH.fallbackFired = true;
@@ -4483,6 +4655,25 @@ function findHoardTable(playerPos, centerSpot, desired) {
 function computeRoomLayout(pos, fwd) {
   var dhT0 = dhNow();
   DH.stats.layoutCount++;
+  /* Mislocalization guard: if the player is well OUTSIDE the detected
+     floor outline, the geometry frame does not match the player frame
+     (Quest recalled the room with an offset). Placing against that
+     geometry puts portals metres outside the real room — exactly the
+     reported failure. Fall back to a pose-based layout around the
+     player and restore the geometry afterwards for debug/collision. */
+  var dhMisloc = false, dhSavedPoly = null, dhSavedWalls = null, dhSavedBounds = null;
+  if (layout.floorPoly && layout.floorPoly.length >= 3 &&
+      !pointInPoly(pos.x, pos.z, layout.floorPoly) &&
+      polyEdgeDist(pos.x, pos.z, layout.floorPoly).d > 0.6) {
+    dhMisloc = true;
+    dhSavedPoly = layout.floorPoly; dhSavedWalls = layout.wallSegments;
+    dhSavedBounds = room.floorBounds;
+    dhLog("SANITY: player " + dhVec(pos) + " is " +
+      polyEdgeDist(pos.x, pos.z, layout.floorPoly).d.toFixed(2) +
+      "m OUTSIDE floor outline — geometry frame mismatch; " +
+      "using pose-based layout around player");
+    layout.floorPoly = null; layout.wallSegments = []; room.floorBounds = null;
+  }
   var right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   var ext = roomExtentAhead(pos, fwd, right);
   var centerDist = clamp(ext.depth * 0.52, 1.05, 2.1);
@@ -4530,39 +4721,87 @@ function computeRoomLayout(pos, fwd) {
   var dhTierB = DH._snap ? DH._snap.tier : "?";
   var pA = snapA.pos, pB = snapB.pos;
   var dirs = [snapA.dir, snapB.dir];
-  /* EMERGENCY: a portal with no valid candidate must still be VISIBLE.
-     Place it bounds-relative in front of the player instead of
-     wherever the last-resort math dropped it (possibly in a wall). */
+  /* EMERGENCY: a portal with no valid candidate must still be VISIBLE
+     and INSIDE the room. Search the floor outline (or bounds) for a
+     verified-inside spot; never bounds-fraction math, which placed
+     portals outside whenever bounds/outline disagreed with reality. */
   if (dhTierA === "last-resort" || dhTierA === "no-edges" ||
       dhTierB === "last-resort" || dhTierB === "no-edges") {
     DH.stats.emergencyCount++;
-    var eb = room.floorBounds || layout.bounds;
-    function dhEmergency(lateralFrac) {
-      var ex2, ez2;
-      if (eb && isFinite(eb.minX) && eb.maxX - eb.minX > 0.8 &&
-          eb.maxZ - eb.minZ > 0.8) {
-        ex2 = eb.minX + (eb.maxX - eb.minX) * lateralFrac;
-        ez2 = eb.minZ + (eb.maxZ - eb.minZ) * 0.18;
-        /* keep on the far side from the player if that is the other end */
-        if (Math.abs(pos.z - ez2) < Math.abs(pos.z - (eb.maxZ -
-            (eb.maxZ - eb.minZ) * 0.18)))
-          ez2 = eb.maxZ - (eb.maxZ - eb.minZ) * 0.18;
-      } else {
-        ex2 = pos.x + fwd.x * 2.0 + right.x * (lateralFrac < 0.5 ? -0.85 : 0.85);
-        ez2 = pos.z + fwd.z * 2.0 + right.z * (lateralFrac < 0.5 ? -0.85 : 0.85);
+    var eb = dhMisloc ? null : (room.floorBounds || layout.bounds);
+    function dhEmergency(sideSign, otherPos) {
+      var bestE = null, bestES = 1e9;
+      function consider(ex2, ez2) {
+        // clamp into floor bounds, then verify inside outline+bounds
+        if (eb && isFinite(eb.minX)) {
+          ex2 = clamp(ex2, eb.minX + 0.15, eb.maxX - 0.15);
+          ez2 = clamp(ez2, eb.minZ + 0.15, eb.maxZ - 0.15);
+        }
+        if (layout.floorPoly && layout.floorPoly.length >= 3) {
+          if (!pointInPoly(ex2, ez2, layout.floorPoly)) return;
+          if (polyEdgeDist(ex2, ez2, layout.floorPoly).d < 0.20) return;
+        }
+        var dP = Math.hypot(ex2 - pos.x, ez2 - pos.z);
+        var dH = Math.hypot(ex2 - hoard.x, ez2 - hoard.z);
+        var ahead = (ex2 - pos.x) * fwd.x + (ez2 - pos.z) * fwd.z;
+        var side = (ex2 - pos.x) * right.x + (ez2 - pos.z) * right.z;
+        var score = Math.abs(dP - 2.4) + Math.max(0, 1.2 - dP) * 3 +
+          Math.max(0, 0.9 - dH) * 2 + Math.max(0, 0.8 - ahead) * 2 +
+          (side * sideSign < 0.25 ? 1.2 : 0);
+        if (otherPos) {
+          var dO = Math.hypot(ex2 - otherPos.x, ez2 - otherPos.z);
+          if (dO < 1.3) score += (1.3 - dO) * 3;
+        }
+        if (score < bestES) { bestES = score; bestE = { x: ex2, z: ez2 }; }
       }
-      return new THREE.Vector3(ex2, layout.floorY, ez2);
+      if (layout.floorPoly && layout.floorPoly.length >= 3) {
+        var eMinX = 1e9, eMaxX = -1e9, eMinZ = 1e9, eMaxZ = -1e9, ei;
+        for (ei = 0; ei < layout.floorPoly.length; ei++) {
+          eMinX = Math.min(eMinX, layout.floorPoly[ei].x);
+          eMaxX = Math.max(eMaxX, layout.floorPoly[ei].x);
+          eMinZ = Math.min(eMinZ, layout.floorPoly[ei].z);
+          eMaxZ = Math.max(eMaxZ, layout.floorPoly[ei].z);
+        }
+        for (var exx = eMinX + 0.1; exx <= eMaxX - 0.09; exx += 0.15)
+          for (var ezz = eMinZ + 0.1; ezz <= eMaxZ - 0.09; ezz += 0.15)
+            consider(exx, ezz);
+      } else if (room.floorBounds && isFinite(eb.minX) &&
+                 eb.maxX - eb.minX > 0.8 && eb.maxZ - eb.minZ > 0.8 &&
+                 !dhMisloc) {
+        for (var bxx = eb.minX + 0.2; bxx <= eb.maxX - 0.19; bxx += 0.15)
+          for (var bzz = eb.minZ + 0.2; bzz <= eb.maxZ - 0.19; bzz += 0.15)
+            consider(bxx, bzz);
+      }
+      if (!bestE) {
+        // no verified geometry spot: pose-relative, in front of player
+        bestE = { x: pos.x + fwd.x * 2.2 + right.x * sideSign * 0.9,
+                  z: pos.z + fwd.z * 2.2 + right.z * sideSign * 0.9 };
+      }
+      var v = new THREE.Vector3(bestE.x, layout.floorY, bestE.z);
+      var inPoly = layout.floorPoly && layout.floorPoly.length >= 3
+        ? pointInPoly(v.x, v.z, layout.floorPoly) : null;
+      var inBounds = eb && isFinite(eb.minX)
+        ? (v.x >= eb.minX && v.x <= eb.maxX && v.z >= eb.minZ && v.z <= eb.maxZ)
+        : null;
+      dhLog("EMERGENCY verify at " + dhVec(v) + " insideOutline=" +
+        (inPoly === null ? "no-outline" : inPoly) + " insideBounds=" +
+        (inBounds === null ? "no-bounds" : inBounds) + " bounds=" +
+        (eb && isFinite(eb.minX)
+          ? "[" + eb.minX.toFixed(2) + ".." + eb.maxX.toFixed(2) + " x " +
+            eb.minZ.toFixed(2) + ".." + eb.maxZ.toFixed(2) + "]" : "none") +
+        " mislocalized=" + dhMisloc);
+      return v;
     }
     if (dhTierA === "last-resort" || dhTierA === "no-edges") {
-      pA = dhEmergency(0.25);
+      pA = dhEmergency(-1, pB);
       dirs[0] = new THREE.Vector3(hoard.x - pA.x, 0, hoard.z - pA.z).normalize();
-      dhLog("EMERGENCY portal A placed bounds-relative at " + dhVec(pA) +
+      dhLog("EMERGENCY portal A placed at " + dhVec(pA) +
             " (tier was " + dhTierA + ")");
     }
     if (dhTierB === "last-resort" || dhTierB === "no-edges") {
-      pB = dhEmergency(0.75);
+      pB = dhEmergency(1, pA);
       dirs[1] = new THREE.Vector3(hoard.x - pB.x, 0, hoard.z - pB.z).normalize();
-      dhLog("EMERGENCY portal B placed bounds-relative at " + dhVec(pB) +
+      dhLog("EMERGENCY portal B placed at " + dhVec(pB) +
             " (tier was " + dhTierB + ")");
     }
   }
@@ -4594,8 +4833,13 @@ function computeRoomLayout(pos, fwd) {
           " walls=" + layout.wallSegments.length +
           " obstacles=" + layout.obstacles.length);
   }
+  if (dhMisloc) {
+    layout.floorPoly = dhSavedPoly; layout.wallSegments = dhSavedWalls;
+    room.floorBounds = dhSavedBounds;
+  }
   return { hoard: hoard, pA: pA, pB: pB, dirs: dirs, bounds: bounds,
-           depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable };
+           depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable,
+           mislocalized: dhMisloc };
 }
 function placeXRLayout(force) {
   dhLog("placeXRLayout force=" + !!force + " source=" + room.source +
@@ -4636,15 +4880,23 @@ function placeXRLayout(force) {
    just appeared. */
 function maybeReplaceLayout() {
   if (!xrState.layoutPlaced || !xrState.playerPos) return;
-  var invalid = false;
-  if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) invalid = true;
+  // mislocalized geometry: pose-based layout is intentional; don't churn
+  if (layout.floorPoly && layout.floorPoly.length >= 3 &&
+      !pointInPoly(xrState.playerPos.x, xrState.playerPos.z, layout.floorPoly) &&
+      polyEdgeDist(xrState.playerPos.x, xrState.playerPos.z, layout.floorPoly).d > 0.6) {
+    dhLogThrottled("mislocReplace", 10000,
+      "maybeReplaceLayout skipped: player outside outline (mislocalized)");
+    return;
+  }
+  var invalid = false, footprintInvalid = false;
+  if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) { invalid = true; footprintInvalid = true; }
   if (layout.hoard.y <= layout.floorY + 0.08 &&
       pointInObstacle(layout.hoard.x, layout.hoard.z, 0.30)) invalid = true;
   for (var pi2 = 0; pi2 < 2; pi2++) {
     var pp = layout.portals[pi2], pd = layout.portalDirs[pi2];
     // the whole dome footprint must be inside the boundary (the stored
     // center already sits 0.04m inside the wall line it attached to)
-    if (!portalFootprintClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z)) invalid = true;
+    if (!portalFootprintClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z)) { invalid = true; footprintInvalid = true; }
     if (!portalRouteClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
           layout.hoard, xrState.playerPos)) invalid = true;
     // walls arrived/refined after placement may reveal a dome that is
@@ -4659,13 +4911,19 @@ function maybeReplaceLayout() {
   // opportunistic re-placement stays early-session only
   var early = performance.now() - xrState.startedAtMs <= 90000;
   if (!invalid && !(early && G.wave === 1 && activeUnits() < 6)) return;
+  // A relaxed-tier portal legitimately fails wall/route tests; without
+  // a cooldown every geometry rebuild would recompute layout (hitch).
+  var nowMs = performance.now();
+  if (!footprintInvalid && xrState.lastReplaceMs &&
+      nowMs - xrState.lastReplaceMs < 5000) return;
+  xrState.lastReplaceMs = nowMs;
   dhLog("maybeReplaceLayout: invalid=" + invalid + " wave=" + G.wave +
         " active=" + activeUnits());
   var placed = computeRoomLayout(xrState.playerPos, xrState.fwd);
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
     Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
     Math.hypot(placed.pB.x - layout.portals[1].x, placed.pB.z - layout.portals[1].z);
-  if (moved < 0.08 && !invalid) return;   // same layout: nothing gained
+  if (moved < 0.08) return;   // same layout: nothing gained, avoid churn
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
   positionHudOnWall(xrState.playerPos, xrState.fwd);
   // hoard gold follows the pile; loose/stolen gold is untouched
@@ -4697,6 +4955,7 @@ function planeKind(label, orientation, centerY) {
   if (l === "floor") return "floor";
   if (l === "ceiling") return "ceiling";
   if (l === "wall" || l === "door" || l === "window") return "wall";
+  if (l) return "furniture";   // couch/desk/storage/... box faces, any orientation
   if (orientation === "vertical") return "wall";
   if (orientation === "horizontal") {
     if (centerY < 0.14) return "floor";
@@ -5034,7 +5293,9 @@ function rebuildRoomModel() {
         ? (room.floorBounds.maxX - room.floorBounds.minX).toFixed(2) + "x" +
           (room.floorBounds.maxZ - room.floorBounds.minZ).toFixed(2) + "m"
         : "none") + " floorY=" + layout.floorY.toFixed(2) +
-      " walls=" + layout.wallSegments.length +
+      " walls=" + layout.wallSegments.length + " (hard " + hardWallCount() +
+      ", ignored-as-occluder " +
+      (layout.wallSegments.length - hardWallCount()) + ")" +
       " obstacles=" + obstacles.length);
     if (!layout.floorPoly) dhLog("SANITY: no floor outline derived " +
       "(floor plane missing/too small and no global mesh)");
