@@ -909,7 +909,7 @@ function pointInObstacle(x, z, margin) {
    Concave-room safe: inward direction comes from the outline winding
    (edgeInwardNormal), never from a centroid, and the result is
    guaranteed inside the outline when one is known. */
-function clampPointToRoom(v, inset, obstacleMargin) {
+function clampPointToRoom(v, inset, obstacleMargin, wallsOnly) {
   for (var iter = 0; iter < 8; iter++) {
     var moved = false;
     if (layout.floorPoly && layout.floorPoly.length >= 3) {
@@ -939,6 +939,7 @@ function clampPointToRoom(v, inset, obstacleMargin) {
     }
     for (var wi = 0; wi < layout.wallSegments.length; wi++) {
       var w = layout.wallSegments[wi];
+      if (wallsOnly && !isHardWallSegment(w)) continue;
       var wr = distToSegment(v.x, v.z, w.ax, w.az, w.bx, w.bz);
       if (wr.d < inset) {
         var nx2 = v.x - wr.cx, nz2 = v.z - wr.cz, nl = Math.hypot(nx2, nz2);
@@ -960,7 +961,7 @@ function clampPointToRoom(v, inset, obstacleMargin) {
         moved = true;
       }
     }
-    var ob = pointInObstacle(v.x, v.z, obstacleMargin);
+    var ob = wallsOnly ? null : pointInObstacle(v.x, v.z, obstacleMargin);
     if (ob) {
       var dl = v.x - (ob.minX - obstacleMargin), dr = (ob.maxX + obstacleMargin) - v.x;
       var dn = v.z - (ob.minZ - obstacleMargin), df = (ob.maxZ + obstacleMargin) - v.z;
@@ -1175,15 +1176,25 @@ function debugBoxOverlay(o) {
   var h = Math.max(0.02, top - bot);
   var grp = new THREE.Group();
   var geo = new THREE.BoxGeometry(w, h, d);
-  var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff3b30,
+  // source-coded: red/yellow = mesh-derived AABB (EXCLUDED from portal
+  // placement, still collides units/hoard), teal = plane-derived,
+  // grey = preview. Portal logic is walls-only; these boxes cannot
+  // veto or move a portal.
+  var srcCol = o.source === "mesh" ? [0xff3b30, 0xffd60a]
+    : o.source === "plane" ? [0x0e7c86, 0x2effc8] : [0x666666, 0xaaaaaa];
+  var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: srcCol[0],
     transparent: true, opacity: 0.13, depthWrite: false }));
   fill.position.set((o.minX + o.maxX) / 2, bot + h / 2, (o.minZ + o.maxZ) / 2);
   fill.renderOrder = 20;
   var edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
-    new THREE.LineBasicMaterial({ color: 0xffd60a, transparent: true, opacity: 0.95,
+    new THREE.LineBasicMaterial({ color: srcCol[1], transparent: true, opacity: 0.95,
       depthWrite: false }));
   edges.position.copy(fill.position); edges.renderOrder = 22;
   grp.add(fill); grp.add(edges);
+  var blabel = dhLabelSprite(((o.source || "?") + " " + (o.label || "box")).toUpperCase(),
+    o.source === "mesh" ? "#ffd60a" : "#2effc8", 0.30);
+  blabel.position.set(fill.position.x, top + 0.10, fill.position.z);
+  grp.add(blabel);
   return grp;
 }
 function debugRing(x, z, r, color, y, dir) {
@@ -1375,7 +1386,13 @@ function debugLines() {
   lines.push("walls: " + layout.wallSegments.length + " segments (" +
     hardWallCount() + " hard, " +
     (layout.wallSegments.length - hardWallCount()) + " furniture/door/window)");
-  lines.push("furniture colliders: " + layout.obstacles.length);
+  lines.push("portal placement: WALLS-ONLY (floor outline + hard walls; " +
+    "mesh colliders excluded)");
+  var meshCols = layout.obstacles.filter(function (o) { return o.source === "mesh"; }).length;
+  var planeCols = layout.obstacles.filter(function (o) { return o.source === "plane"; }).length;
+  lines.push("furniture colliders: " + layout.obstacles.length +
+    " (mesh-AABB " + meshCols + ", plane " + planeCols +
+    "; units/hoard only, NOT portals)");
   for (var i = 0; i < layout.obstacles.length && i < 8; i++) {
     var o = layout.obstacles[i];
     lines.push("  " + (o.label || "obstacle") + " (" + (o.source || "?") + ") " +
@@ -1426,7 +1443,7 @@ function debugLines() {
   if (room.note) lines.push(room.note);
   lines.push("legend: green=floor orange=hard wall grey=furniture face");
   lines.push("magenta=couch/chair yellow=door/window");
-  lines.push("blue=room mesh red/yellow=collider box");
+  lines.push("blue=room mesh red/yellow=mesh collider (not portals) teal=plane collider");
   if (typeof G !== "undefined" && G.inXR) {
     lines.push("toggle: point at button + trigger, or squeeze");
   }
@@ -4394,8 +4411,13 @@ function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
      the closet fails those even when every outline test passes;
      closet-interior wall candidates fail them too.
    - Scoring then prefers the far wall over a closer closet bump,
-     a full diameter face on one wall, separation from the other
-     portal, and no furniture inside the dome.
+     a full diameter face on one wall, and separation from the other
+     portal.
+   WALLS-ONLY (Michael, Dec 26): portal placement uses ONLY the
+   floor outline + hard wall segments. Mesh-derived furniture
+   colliders (and plane colliders) play no part — no veto, no
+   scoring penalty, no candidate edges. Colliders still affect
+   units/gold/hoard; they cannot move a portal.
    If no boundary spot passes, the portal stands fully inside the
    room at a spot passing the same visibility/route tests. Without
    detected geometry it keeps its desired spot. */
@@ -4416,6 +4438,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   }
   for (i = 0; i < layout.wallSegments.length; i++) {
     w = layout.wallSegments[i];
+    if (!isHardWallSegment(w)) continue;   // walls-only: no furniture faces
     if (w.label === "door" || w.label === "window") continue;
     if (w.minY > layout.floorY + 0.30 || w.maxY < layout.floorY + 0.60) continue;
     if (Math.hypot(w.bx - w.ax, w.bz - w.az) < 0.65) continue;
@@ -4496,18 +4519,8 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         }
         if (inx * (hoard.x - px) + inz * (hoard.z - pz) < 0) score += 0.9;
         if (len < R * 2) score += (R * 2 - len) * 0.6;  // short notch wall
-        var probes = [
-          [px + inx * 0.18, pz + inz * 0.18],
-          [px + inx * 0.38 - inz * 0.27, pz + inz * 0.38 + inx * 0.27],
-          [px + inx * 0.38 + inz * 0.27, pz + inz * 0.38 - inx * 0.27],
-          [px + inx * (R + 0.31), pz + inz * (R + 0.31)]
-        ];
-        var blocked = 0;
-        for (var q = 0; q < probes.length; q++) {
-          if (pointInObstacle(probes[q][0], probes[q][1], 0.03)) blocked++;
-        }
-        var effScore = score + blocked * 2.5 + ed.src +
-          (fullFace ? 0 : 0.55);
+        // walls-only: no furniture/mesh-collider probe penalty here
+        var effScore = score + ed.src + (fullFace ? 0 : 0.55);
         if (effScore < bestScore) {
           bestScore = effScore;
           best = {
@@ -4527,7 +4540,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
       dhSnap.rejWallRoute + "/" + dhSnap.rejWallSlice +
       " hardWalls=" + hardWallCount() + "/" + layout.wallSegments.length +
       " accepted=" + dhSnap.accepted + " -> " + dhVec(best.pos);
-    dhLog("snap " + DH.lastSnap);
+    dhLog("snap walls-only(no mesh colliders) " + DH.lastSnap);
     return best;
   }
   dhLog("snap: NO boundary candidate passed; edges=" + dhSnap.edges +
@@ -4675,7 +4688,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     var insidePt = interiorPointNear(desired.x, desired.z, layout.floorPoly, R * 0.95);
     c.x = insidePt.x; c.z = insidePt.z;
   } else {
-    clampPointToRoom(c, R + 0.06, 0.25);
+    clampPointToRoom(c, R + 0.06, 0.25, true);   // walls-only
   }
   var dir = new THREE.Vector3(hoard.x - c.x, 0, hoard.z - c.z);
   if (dir.lengthSq() < 0.0001) dir.set(0, 0, 1);
@@ -5103,7 +5116,8 @@ function maybeReplaceLayout() {
     // outline spans it — that layout is invalid and re-placed
     if (!portalWallClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
           layout.hoard, xrState.playerPos)) invalid = true;
-    if (pointInObstacle(pp.x + pd.x * 0.27, pp.z + pd.z * 0.27, 0.09)) invalid = true;
+    // walls-only: a portal overlapping a mesh/plane collider is NOT
+    // invalid — colliders cannot veto or re-place portals.
   }
   // an invalid layout (portal outside / hidden behind the notch) is
   // re-placed whenever refined geometry reveals it; merely
@@ -5374,16 +5388,11 @@ function rebuildRoomModel() {
     room.floorBounds = { minX: floorRec.aabb.minX, maxX: floorRec.aabb.maxX,
                          minZ: floorRec.aabb.minZ, maxZ: floorRec.aabb.maxZ };
     xrState.floorFound = true;
-  } else if (globalMesh) {
-    // no floor plane: room extent from the global mesh AABB
-    var ga = globalMesh.aabb;
-    room.floorBounds = { minX: ga.minX, maxX: ga.maxX, minZ: ga.minZ, maxZ: ga.maxZ };
-    room.floorPoly = [
-      { x: ga.minX + 0.15, z: ga.minZ + 0.15 }, { x: ga.maxX - 0.15, z: ga.minZ + 0.15 },
-      { x: ga.maxX - 0.15, z: ga.maxZ - 0.15 }, { x: ga.minX + 0.15, z: ga.maxZ - 0.15 }];
-    room.floorY = clamp(ga.minY, -0.35, 0.35);
-    xrState.floorFound = true;
   }
+  // WALLS-ONLY: no global-mesh-derived floor outline/bounds. Without a
+  // floor plane, placement falls back to pose-based layout instead of
+  // trusting white-mesh extent (mesh colliders/occluders still exist
+  // for units/debug; they just cannot place portals).
   layout.floorPoly = room.floorPoly;
   if (room.floorBounds) {
     layout.floorY = room.floorY;
@@ -5497,7 +5506,7 @@ function rebuildRoomModel() {
       (layout.wallSegments.length - hardWallCount()) + ")" +
       " obstacles=" + obstacles.length);
     if (!layout.floorPoly) dhLog("SANITY: no floor outline derived " +
-      "(floor plane missing/too small and no global mesh)");
+      "(floor plane missing/too small; mesh outline not used)");
     if (room.floorBounds && (room.floorBounds.maxX - room.floorBounds.minX < 1 ||
         room.floorBounds.maxZ - room.floorBounds.minZ < 1))
       dhLog("SANITY: floor bounds suspiciously small");
