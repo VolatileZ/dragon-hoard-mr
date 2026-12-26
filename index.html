@@ -138,7 +138,7 @@
   </div>
   <div id="xrStatus">Checking for WebXR… On Quest 3, open this page in the Quest Browser and tap
     “Enter Mixed Reality” for passthrough in your real room. It asks permission to read your room
-    geometry (floor, walls, furniture), places the hoard between you and the room center and sets the portal domes inside its walls. The
+    geometry (floor, walls, furniture — non-rectangular rooms included), places the hoard between you and the room center, sets the portal domes inside its walls and mounts the status display on the wall in front of you. The
     “Room debug” button (upper left) toggles transparent overlays of that geometry — in the
     headset, point a controller at its in-world twin and pull the trigger, or squeeze.
     The preview simulates a living room for testing on phone/desktop.</div>
@@ -194,19 +194,25 @@ function angLerp(a, b, t) {
 function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
 
 /* ---------------- tuning ---------------- */
+/* World scale: every gameplay object (units, portals, gold,
+   projectiles, effects and their interaction radii/speeds) is 10%
+   smaller than the previous build. Room-relative placement (portal
+   domes on the wall, hoard spot, HUD wall) is NOT scaled — the room
+   is the room; only the things in it shrank. */
+var WS = 0.9;
 var CFG = {
   maxUnits: 56, goldCount: 30, wavesTotal: 6,
-  portalRadius: 0.55,               // ~22in shield sphere
+  portalRadius: 0.495,              // shield dome radius (was 0.55)
   breathMax: 100, flameCost: 3, fireballCost: 20, breathRegen: 26, // per sec, generous
-  holdMs: 500, flameSpeed: 15, fireballSpeed: 5.4, fireballGrav: -3.6,
-  blastRadius: 0.39,                // explosion radius, halved (was 0.78)
+  holdMs: 500, flameSpeed: 13.5, fireballSpeed: 4.86, fireballGrav: -3.24,
+  blastRadius: 0.351,               // explosion radius (was 0.39)
   flameRange: 9
 };
 var TYPES = {
-  cutpurse: { h: 0.127, hp: 1, speed: 0.46, carrySpeed: 0.36, mass: 0.7, body: 0x3d5a45, trim: 0x24382b },
-  knight:   { h: 0.190, hp: 3, speed: 0.30, carrySpeed: 0.26, mass: 1.6, body: 0xb8c2cc, trim: 0x8a2f3a },
-  wizard:   { h: 0.178, hp: 2, speed: 0.36, carrySpeed: 0.27, mass: 0.9, body: 0x2e4a9e, trim: 0xf2c94c },
-  dwarf:    { h: 0.140, hp: 2, speed: 0.37, carrySpeed: 0.32, mass: 1.3, body: 0x8a5a2b, trim: 0xd97b2f }
+  cutpurse: { h: 0.114, hp: 1, speed: 0.414, carrySpeed: 0.324, mass: 0.7, body: 0x3d5a45, trim: 0x24382b },
+  knight:   { h: 0.171, hp: 3, speed: 0.270, carrySpeed: 0.234, mass: 1.6, body: 0xb8c2cc, trim: 0x8a2f3a },
+  wizard:   { h: 0.160, hp: 2, speed: 0.324, carrySpeed: 0.243, mass: 0.9, body: 0x2e4a9e, trim: 0xf2c94c },
+  dwarf:    { h: 0.126, hp: 2, speed: 0.333, carrySpeed: 0.288, mass: 1.3, body: 0x8a5a2b, trim: 0xd97b2f }
 };
 
 /* ---------------- audio (synth, no assets) ---------------- */
@@ -513,7 +519,7 @@ function makePortal(color) {
     new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
   disc.position.z = 0.015; disc.renderOrder = 7; grp.add(disc);
   var ring = new THREE.Mesh(
-    new THREE.TorusGeometry(CFG.portalRadius * 0.96, 0.016, 8, 44, Math.PI),
+    new THREE.TorusGeometry(CFG.portalRadius * 0.96, 0.0144, 8, 44, Math.PI),
     new THREE.MeshStandardMaterial({ color: 0x2a2a33, emissive: color, emissiveIntensity: 1.4,
       roughness: 0.4, metalness: 0.6 }));
   ring.position.z = 0.025; grp.add(ring);
@@ -583,10 +589,32 @@ function distToSegment(px, pz, ax, az, bx, bz) {
   var cx = ax + dx * t, cz = az + dz * t;
   return { d: Math.hypot(px - cx, pz - cz), cx: cx, cz: cz, t: t };
 }
+function polySignedArea(poly) {
+  var a = 0;
+  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    a += poly[j].x * poly[i].z - poly[i].x * poly[j].z;
+  }
+  return a / 2;
+}
+/* Area centroid (shoelace), NOT the vertex average. In a non-rectangular
+   room (e.g. a closet bump making the floor outline concave) the vertex
+   average can land outside the room, inside the closet; using it to
+   decide which way is "into the room" flipped normals at the notch and
+   pushed portals/units into the wall. Even the area centroid can sit
+   outside a strongly concave outline, so nothing below trusts a
+   centroid for direction — edge normals come from the winding. */
 function polyCentroid(poly) {
-  var x = 0, z = 0;
-  for (var i = 0; i < poly.length; i++) { x += poly[i].x; z += poly[i].z; }
-  return { x: x / poly.length, z: z / poly.length };
+  var a = polySignedArea(poly), x = 0, z = 0, i, j, f;
+  if (Math.abs(a) < 1e-9) {
+    for (i = 0; i < poly.length; i++) { x += poly[i].x; z += poly[i].z; }
+    return { x: x / poly.length, z: z / poly.length };
+  }
+  for (i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    f = poly[j].x * poly[i].z - poly[i].x * poly[j].z;
+    x += (poly[j].x + poly[i].x) * f;
+    z += (poly[j].z + poly[i].z) * f;
+  }
+  return { x: x / (6 * a), z: z / (6 * a) };
 }
 function polyEdgeDist(x, z, poly) {
   var best = 1e9, near = null, edge = null;
@@ -597,6 +625,101 @@ function polyEdgeDist(x, z, poly) {
   return { d: best, cx: near.cx, cz: near.cz,
            ax: edge[0].x, az: edge[0].z, bx: edge[1].x, bz: edge[1].z };
 }
+/* Inward normal of a floor-outline edge, from the polygon winding
+   (verified with an inside probe). This is the fix for concave rooms:
+   at a closet notch the interior is on the opposite side of the edge
+   from where a centroid-based guess points. */
+function edgeInwardNormal(ax, az, bx, bz, poly) {
+  var ex = bx - ax, ez = bz - az, len = Math.hypot(ex, ez) || 1;
+  var nx = -ez / len, nz = ex / len;
+  if (polySignedArea(poly) < 0) { nx = -nx; nz = -nz; }
+  var mx = (ax + bx) / 2, mz = (az + bz) / 2;
+  if (!pointInPoly(mx + nx * 0.03, mz + nz * 0.03, poly) &&
+      pointInPoly(mx - nx * 0.03, mz - nz * 0.03, poly)) { nx = -nx; nz = -nz; }
+  return { x: nx, z: nz };
+}
+function pointInPolyTol(x, z, poly, tol) {
+  return pointInPoly(x, z, poly) || polyEdgeDist(x, z, poly).d < (tol || 0.03);
+}
+/* Does the straight segment stay inside the (possibly concave) floor
+   outline? Sampled, with a small tolerance for endpoints that sit on
+   a boundary (portal centers). Used for portal route/visibility
+   checks and for steering around a closet notch. */
+function segmentInsidePoly(ax, az, bx, bz, poly, tol) {
+  if (!poly || poly.length < 3) return true;
+  var len = Math.hypot(bx - ax, bz - az);
+  var n = Math.max(2, Math.ceil(len / 0.06));
+  for (var i = 0; i <= n; i++) {
+    var t = i / n;
+    if (!pointInPolyTol(ax + (bx - ax) * t, az + (bz - az) * t, poly, tol || 0.03)) {
+      return false;
+    }
+  }
+  return true;
+}
+/* Reflex (concave) vertices of the outline — the inside corners of a
+   closet notch — each with a waypoint offset into the room. Raiders
+   route via these instead of walking straight through the notch wall. */
+function reflexWaypoints(poly) {
+  var out = [], area = polySignedArea(poly), n = poly.length;
+  for (var i = 0; i < n; i++) {
+    var prev = poly[(i + n - 1) % n], cur = poly[i], next = poly[(i + 1) % n];
+    var e1x = cur.x - prev.x, e1z = cur.z - prev.z;
+    var e2x = next.x - cur.x, e2z = next.z - cur.z;
+    var cross = e1x * e2z - e1z * e2x;
+    if (cross * area >= 0) continue;   // convex (or collinear) corner
+    var n1 = edgeInwardNormal(prev.x, prev.z, cur.x, cur.z, poly);
+    var n2 = edgeInwardNormal(cur.x, cur.z, next.x, next.z, poly);
+    var dx = n1.x + n2.x, dz = n1.z + n2.z, dl = Math.hypot(dx, dz);
+    if (dl < 0.05) continue;
+    dx /= dl; dz /= dl;
+    var dists = [0.26, 0.20, 0.15, 0.10, 0.06];
+    for (var k = 0; k < dists.length; k++) {
+      var wx = cur.x + dx * dists[k], wz = cur.z + dz * dists[k];
+      if (pointInPoly(wx, wz, poly) && polyEdgeDist(wx, wz, poly).d >= 0.045) {
+        out.push({ x: wx, z: wz, vx: cur.x, vz: cur.z });
+        break;
+      }
+    }
+  }
+  return out;
+}
+/* Nearest point to (x,z) that is genuinely inside the outline with
+   roughly `inset` clearance. Local ring search; never returns a point
+   outside the polygon (the old centroid fallback could). */
+function interiorPointNear(x, z, poly, inset) {
+  var best = null, bestScore = 1e9;
+  for (var r = 0; r <= 1.61; r += 0.08) {
+    var steps = r === 0 ? 1 : 24;
+    for (var i = 0; i < steps; i++) {
+      var a = (i / steps) * TAU;
+      var cx = x + Math.cos(a) * r, cz = z + Math.sin(a) * r;
+      if (!pointInPoly(cx, cz, poly)) continue;
+      var ed = polyEdgeDist(cx, cz, poly).d;
+      var score = r + Math.max(0, inset - ed) * 2.5;
+      if (score < bestScore) { bestScore = score; best = { x: cx, z: cz }; }
+    }
+    if (best && r > 0.24 && bestScore < r) break;
+  }
+  if (best) return best;
+  var cen = polyCentroid(poly);
+  if (pointInPoly(cen.x, cen.z, poly)) return cen;
+  // last resort: grid over the outline's extent, deepest interior point
+  var minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, gi;
+  for (gi = 0; gi < poly.length; gi++) {
+    minX = Math.min(minX, poly[gi].x); maxX = Math.max(maxX, poly[gi].x);
+    minZ = Math.min(minZ, poly[gi].z); maxZ = Math.max(maxZ, poly[gi].z);
+  }
+  var deep = null, deepD = -1;
+  for (var gx = minX; gx <= maxX; gx += 0.1) {
+    for (var gz = minZ; gz <= maxZ; gz += 0.1) {
+      if (!pointInPoly(gx, gz, poly)) continue;
+      var d = polyEdgeDist(gx, gz, poly).d;
+      if (d > deepD) { deepD = d; deep = { x: gx, z: gz }; }
+    }
+  }
+  return deep || cen;
+}
 function pointInObstacle(x, z, margin) {
   for (var i = 0; i < layout.obstacles.length; i++) {
     var o = layout.obstacles[i];
@@ -606,35 +729,29 @@ function pointInObstacle(x, z, margin) {
   return null;
 }
 /* Move a point inside the detected floor (with inset), out of walls
-   and out of furniture. Used for hoard/portal/spawn placement. */
+   and out of furniture. Used for hoard/portal/spawn placement.
+   Concave-room safe: inward direction comes from the outline winding
+   (edgeInwardNormal), never from a centroid, and the result is
+   guaranteed inside the outline when one is known. */
 function clampPointToRoom(v, inset, obstacleMargin) {
   for (var iter = 0; iter < 8; iter++) {
     var moved = false;
     if (layout.floorPoly && layout.floorPoly.length >= 3) {
-      var poly = layout.floorPoly, cen = polyCentroid(poly);
+      var poly = layout.floorPoly;
       var edge = polyEdgeDist(v.x, v.z, poly);
       if (!pointInPoly(v.x, v.z, poly) || edge.d < inset) {
-        // Move along the nearest edge's inward normal, preserving the
-        // tangential position (walking toward the centroid would drag
-        // left/right portals into the middle of the room).
-        var ex = edge.bx - edge.ax, ez = edge.bz - edge.az;
-        var el = Math.hypot(ex, ez) || 1;
-        var inx = -ez / el, inz = ex / el;
-        if ((cen.x - edge.cx) * inx + (cen.z - edge.cz) * inz < 0) { inx = -inx; inz = -inz; }
-        var candX = edge.cx + inx * inset, candZ = edge.cz + inz * inset;
-        if (pointInPoly(candX, candZ, poly)) {
+        // nearest outline point, pushed in along that edge's true
+        // inward normal (preserves tangential position, so left/right
+        // portals are not dragged to the middle of the room)
+        var n = edgeInwardNormal(edge.ax, edge.az, edge.bx, edge.bz, poly);
+        var candX = edge.cx + n.x * inset, candZ = edge.cz + n.z * inset;
+        if (pointInPoly(candX, candZ, poly) &&
+            polyEdgeDist(candX, candZ, poly).d >= inset * 0.55) {
           v.x = candX; v.z = candZ;
         } else {
-          // concave corner etc.: walk from candidate toward centroid
-          var placed = false;
-          for (var s = 0; s <= 20; s++) {
-            var t = s / 20;
-            var nx = lerp(candX, cen.x, t), nz = lerp(candZ, cen.z, t);
-            if (pointInPoly(nx, nz, poly) && polyEdgeDist(nx, nz, poly).d >= inset * 0.7) {
-              v.x = nx; v.z = nz; placed = true; break;
-            }
-          }
-          if (!placed) { v.x = cen.x; v.z = cen.z; }
+          // concave corner: the inset point crosses another edge
+          var near = interiorPointNear(v.x, v.z, poly, inset);
+          v.x = near.x; v.z = near.z;
         }
         moved = true;
       }
@@ -650,13 +767,20 @@ function clampPointToRoom(v, inset, obstacleMargin) {
       if (wr.d < inset) {
         var nx2 = v.x - wr.cx, nz2 = v.z - wr.cz, nl = Math.hypot(nx2, nz2);
         if (nl < 0.001) {
-          var c2 = layout.floorPoly ? polyCentroid(layout.floorPoly)
-            : { x: (layout.bounds.minX + layout.bounds.maxX) / 2,
-                z: (layout.bounds.minZ + layout.bounds.maxZ) / 2 };
-          nx2 = c2.x - wr.cx; nz2 = c2.z - wr.cz; nl = Math.hypot(nx2, nz2) || 1;
+          var wex = w.bx - w.ax, wez = w.bz - w.az, wl = Math.hypot(wex, wez) || 1;
+          nx2 = -wez / wl; nz2 = wex / wl; nl = 1;
+        } else { nx2 /= nl; nz2 /= nl; }
+        // If one side of this wall is outside the floor outline (the
+        // closet side), always push to the room side — even if the
+        // point somehow ended up on the wrong side of the segment.
+        if (layout.floorPoly && layout.floorPoly.length >= 3) {
+          var probe = Math.max(inset, 0.06);
+          var plusIn = pointInPoly(wr.cx + nx2 * probe, wr.cz + nz2 * probe, layout.floorPoly);
+          var minusIn = pointInPoly(wr.cx - nx2 * probe, wr.cz - nz2 * probe, layout.floorPoly);
+          if (!plusIn && minusIn) { nx2 = -nx2; nz2 = -nz2; }
         }
-        v.x = wr.cx + (nx2 / nl) * inset;
-        v.z = wr.cz + (nz2 / nl) * inset;
+        v.x = wr.cx + nx2 * inset;
+        v.z = wr.cz + nz2 * inset;
         moved = true;
       }
     }
@@ -673,27 +797,50 @@ function clampPointToRoom(v, inset, obstacleMargin) {
     }
     if (!moved) break;
   }
+  // hard guarantee: never hand back a point outside the detected room
+  if (layout.floorPoly && layout.floorPoly.length >= 3 &&
+      !pointInPoly(v.x, v.z, layout.floorPoly)) {
+    var safe = interiorPointNear(v.x, v.z, layout.floorPoly, Math.min(inset, 0.2));
+    v.x = safe.x; v.z = safe.z;
+  }
   return v;
 }
 /* Hard collision for a moving circle (unit / gold) against the room:
    floor outline, wall segments and furniture AABBs. obj needs
    x,z and optionally vx,vz (velocity into the surface is removed,
-   or reflected when bounce is set). Returns true on contact. */
+   or reflected when bounce is set). Returns true on contact.
+   When the floor outline is known it alone governs the boundary —
+   the old code also clamped to the outline's axis-aligned bounding
+   box (a rectangle that includes the closet footprint), which fought
+   the outline push at the notch and trapped units in the wall. */
 function collideCircleWithRoom(obj, radius, yBottom, yTop, bounce) {
   var hit = false, i, o;
-  var b = layout.bounds;
-  if (obj.x < b.minX) { obj.x = b.minX; if (obj.vx < 0) obj.vx = bounce ? -obj.vx * 0.35 : 0; hit = true; }
-  if (obj.x > b.maxX) { obj.x = b.maxX; if (obj.vx > 0) obj.vx = bounce ? -obj.vx * 0.35 : 0; hit = true; }
-  if (obj.z < b.minZ) { obj.z = b.minZ; if (obj.vz < 0) obj.vz = bounce ? -obj.vz * 0.35 : 0; hit = true; }
-  if (obj.z > b.maxZ) { obj.z = b.maxZ; if (obj.vz > 0) obj.vz = bounce ? -obj.vz * 0.35 : 0; hit = true; }
-  if (layout.floorPoly && layout.floorPoly.length >= 3 &&
-      !pointInPoly(obj.x, obj.z, layout.floorPoly)) {
-    var edge = polyEdgeDist(obj.x, obj.z, layout.floorPoly);
-    var cen = polyCentroid(layout.floorPoly);
-    var dx = cen.x - edge.cx, dz = cen.z - edge.cz, dl = Math.hypot(dx, dz) || 1;
-    obj.x = edge.cx + (dx / dl) * (radius + 0.01);
-    obj.z = edge.cz + (dz / dl) * (radius + 0.01);
-    hit = true;
+  if (layout.floorPoly && layout.floorPoly.length >= 3) {
+    if (!pointInPoly(obj.x, obj.z, layout.floorPoly)) {
+      var poly = layout.floorPoly;
+      var edge = polyEdgeDist(obj.x, obj.z, poly);
+      var n = edgeInwardNormal(edge.ax, edge.az, edge.bx, edge.bz, poly);
+      obj.x = edge.cx + n.x * (radius + 0.005);
+      obj.z = edge.cz + n.z * (radius + 0.005);
+      if (!pointInPoly(obj.x, obj.z, poly)) {
+        var safe = interiorPointNear(obj.x, obj.z, poly, radius);
+        obj.x = safe.x; obj.z = safe.z;
+      }
+      if (obj.vx !== undefined) {
+        var vn0 = obj.vx * n.x + obj.vz * n.z;
+        if (vn0 < 0) {
+          var k0 = bounce ? 1.35 : 1;
+          obj.vx -= k0 * vn0 * n.x; obj.vz -= k0 * vn0 * n.z;
+        }
+      }
+      hit = true;
+    }
+  } else {
+    var b = layout.bounds;
+    if (obj.x < b.minX) { obj.x = b.minX; if (obj.vx < 0) obj.vx = bounce ? -obj.vx * 0.35 : 0; hit = true; }
+    if (obj.x > b.maxX) { obj.x = b.maxX; if (obj.vx > 0) obj.vx = bounce ? -obj.vx * 0.35 : 0; hit = true; }
+    if (obj.z < b.minZ) { obj.z = b.minZ; if (obj.vz < 0) obj.vz = bounce ? -obj.vz * 0.35 : 0; hit = true; }
+    if (obj.z > b.maxZ) { obj.z = b.maxZ; if (obj.vz > 0) obj.vz = bounce ? -obj.vz * 0.35 : 0; hit = true; }
   }
   for (i = 0; i < layout.wallSegments.length; i++) {
     var w = layout.wallSegments[i];
@@ -702,10 +849,17 @@ function collideCircleWithRoom(obj, radius, yBottom, yTop, bounce) {
     if (r.d < radius) {
       var nx = obj.x - r.cx, nz = obj.z - r.cz, nl = Math.hypot(nx, nz);
       if (nl < 0.001) {
-        var c2 = layout.floorPoly ? polyCentroid(layout.floorPoly) : { x: 0, z: 0 };
-        nx = c2.x - r.cx; nz = c2.z - r.cz; nl = Math.hypot(nx, nz) || 1;
+        var wex = w.bx - w.ax, wez = w.bz - w.az, wl = Math.hypot(wex, wez) || 1;
+        nx = -wez / wl; nz = wex / wl;
+      } else { nx /= nl; nz /= nl; }
+      // closet-side guard: if one side is outside the outline, the
+      // room side wins regardless of which side the object is on
+      if (layout.floorPoly && layout.floorPoly.length >= 3) {
+        var probe = Math.max(radius, 0.06);
+        var plusIn = pointInPoly(r.cx + nx * probe, r.cz + nz * probe, layout.floorPoly);
+        var minusIn = pointInPoly(r.cx - nx * probe, r.cz - nz * probe, layout.floorPoly);
+        if (!plusIn && minusIn) { nx = -nx; nz = -nz; }
       }
-      nx /= nl; nz /= nl;
       obj.x = r.cx + nx * radius; obj.z = r.cz + nz * radius;
       if (obj.vx !== undefined) {
         var vn = obj.vx * nx + obj.vz * nz;
@@ -765,10 +919,61 @@ function disposeDebugChildren(group) {
     });
   }
 }
+/* Triangulate a (possibly concave) 3D polygon correctly. The old fan
+   triangulation from vertex 0 filled in the closet notch of an
+   L-shaped floor/wall outline, so the debug fill — and the depth
+   occluder built the same way — covered space that is not in the
+   room. Project onto the polygon's own plane and ear-clip. */
+function polygonTriangles(pts) {
+  var verts = [], i;
+  if (pts.length < 3) return verts;
+  if (pts.length === 3 || !THREE.ShapeUtils) {
+    for (i = 1; i < pts.length - 1; i++) {
+      verts.push(pts[0].x, pts[0].y, pts[0].z, pts[i].x, pts[i].y, pts[i].z,
+                 pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
+    }
+    return verts;
+  }
+  // Newell normal -> orthonormal basis in the polygon plane
+  var nx = 0, ny = 0, nz = 0;
+  for (i = 0; i < pts.length; i++) {
+    var a = pts[i], b = pts[(i + 1) % pts.length];
+    nx += (a.y - b.y) * (a.z + b.z);
+    ny += (a.z - b.z) * (a.x + b.x);
+    nz += (a.x - b.x) * (a.y + b.y);
+  }
+  var nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+  var ax = Math.abs(ny) < 0.9 ? 0 : 1, ay = Math.abs(ny) < 0.9 ? 1 : 0;
+  var ux = ay * nz, uy = -ax * nz, uz = ax * ny - ay * nx; // u = axis x n
+  var ul = Math.hypot(ux, uy, uz) || 1; ux /= ul; uy /= ul; uz /= ul;
+  var vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+  var contour = pts.map(function (pt) {
+    return new THREE.Vector2(pt.x * ux + pt.y * uy + pt.z * uz,
+                             pt.x * vx + pt.y * vy + pt.z * vz);
+  });
+  var faces;
+  try { faces = THREE.ShapeUtils.triangulateShape(contour, []); }
+  catch (e) { faces = null; }
+  if (!faces || !faces.length) {
+    for (i = 1; i < pts.length - 1; i++) {
+      verts.push(pts[0].x, pts[0].y, pts[0].z, pts[i].x, pts[i].y, pts[i].z,
+                 pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
+    }
+    return verts;
+  }
+  for (i = 0; i < faces.length; i++) {
+    for (var k = 0; k < 3; k++) {
+      var pt2 = pts[faces[i][k]];
+      verts.push(pt2.x, pt2.y, pt2.z);
+    }
+  }
+  return verts;
+}
 function debugLine(points, color, opacity, loop) {
   var geo = new THREE.BufferGeometry().setFromPoints(points);
   var mat = new THREE.LineBasicMaterial({ color: color, transparent: true,
-    opacity: opacity == null ? 0.95 : opacity, depthWrite: false });
+    opacity: opacity == null ? 0.95 : opacity, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   var line = loop ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
   line.renderOrder = 22; line.frustumCulled = false;
   return line;
@@ -776,16 +981,12 @@ function debugLine(points, color, opacity, loop) {
 function debugPolygonOverlay(pts, color) {
   var grp = new THREE.Group();
   if (pts.length >= 3) {
-    var verts = [];
-    for (var i = 1; i < pts.length - 1; i++) {
-      verts.push(pts[0].x, pts[0].y, pts[0].z,
-                 pts[i].x, pts[i].y, pts[i].z,
-                 pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
-    }
+    var verts = polygonTriangles(pts);
     var geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(verts), 3));
     var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: color,
-      transparent: true, opacity: 0.30, side: THREE.DoubleSide, depthWrite: false }));
+      transparent: true, opacity: 0.30, side: THREE.DoubleSide, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
     fill.renderOrder = 20; fill.frustumCulled = false;
     grp.add(fill);
   }
@@ -855,12 +1056,27 @@ function rebuildDebugStatic() {
     });
     debugStaticGroup.add(debugLine(pts, 0x2eff7a, 1, true));
   }
-  if (room.source !== "preview" && room.source !== "waiting") {
+  if (room.source !== "preview" && room.source !== "waiting" &&
+      !(layout.floorPoly && layout.floorPoly.length >= 3)) {
+    // No floor outline: show the fallback bounds. With an outline, the
+    // green polygon above IS the boundary — drawing its bounding-box
+    // rectangle too (which covers the closet) only misleads.
     var b = layout.bounds;
     var bpts = [
       new THREE.Vector3(b.minX, fy + 0.03, b.minZ), new THREE.Vector3(b.maxX, fy + 0.03, b.minZ),
       new THREE.Vector3(b.maxX, fy + 0.03, b.maxZ), new THREE.Vector3(b.minX, fy + 0.03, b.maxZ)];
     debugStaticGroup.add(debugLine(bpts, 0x2ed3ff, 0.55, true));
+  }
+  if (layout.floorPoly && layout.floorPoly.length >= 3) {
+    // magenta rings: concave (reflex) corners, e.g. closet notch, and
+    // the waypoint raiders route through to get around it
+    var reflex = reflexWaypoints(layout.floorPoly);
+    for (var ri = 0; ri < reflex.length; ri++) {
+      debugStaticGroup.add(debugRing(reflex[ri].vx, reflex[ri].vz, 0.09,
+        0xff4dd2, fy + 0.04));
+      debugStaticGroup.add(debugRing(reflex[ri].x, reflex[ri].z, 0.06,
+        0xffffff, fy + 0.04));
+    }
   }
   for (var wi = 0; wi < layout.wallSegments.length; wi++) {
     var w = layout.wallSegments[wi];
@@ -872,7 +1088,7 @@ function rebuildDebugStatic() {
   for (var oi = 0; oi < layout.obstacles.length; oi++) {
     debugStaticGroup.add(debugBoxOverlay(layout.obstacles[oi]));
   }
-  debugStaticGroup.add(debugRing(layout.hoard.x, layout.hoard.z, 0.24, 0xffd34d,
+  debugStaticGroup.add(debugRing(layout.hoard.x, layout.hoard.z, 0.216, 0xffd34d,
     layout.hoard.y + 0.03));
   debugStaticGroup.add(debugLine([
     new THREE.Vector3(layout.hoard.x, fy, layout.hoard.z),
@@ -917,6 +1133,10 @@ function debugLines() {
   } else {
     lines.push("floor: no floor plane yet (local-floor y=0)");
   }
+  if (layout.floorPoly && layout.floorPoly.length >= 3) {
+    lines.push("floor outline: " + layout.floorPoly.length + " pts, " +
+      reflexWaypoints(layout.floorPoly).length + " concave corner(s)");
+  }
   lines.push("walls: " + layout.wallSegments.length + " segments");
   lines.push("furniture colliders: " + layout.obstacles.length);
   for (var i = 0; i < layout.obstacles.length && i < 8; i++) {
@@ -929,6 +1149,9 @@ function debugLines() {
     (layout.hoard.y > layout.floorY + 0.08 ? " (on table, y=" + fmtM(layout.hoard.y) + ")" : "") +
     "  portals: " + fmtM(layout.portals[0].x) + "," + fmtM(layout.portals[0].z) +
     " / " + fmtM(layout.portals[1].x) + "," + fmtM(layout.portals[1].z));
+  if (typeof xrState !== "undefined" && xrState.hudWallDist) {
+    lines.push("status UI: on wall " + fmtM(xrState.hudWallDist) + "m ahead");
+  }
   if (room.note) lines.push(room.note);
   lines.push("legend: green=floor orange=wall cyan=table");
   lines.push("magenta=couch/chair yellow=door/window");
@@ -1004,6 +1227,26 @@ function positionDebugSprites() {
   var inXR = typeof G !== "undefined" && G.inXR;
   debugBtnMesh.visible = inXR;
   debugPanelMesh.visible = inXR && debugOn;
+  // Shift the whole room-geometry overlay slightly toward the player
+  // (and a touch up) so it floats just off the real walls/floor
+  // instead of clipping/z-fighting into them. The far wall's overlay
+  // moves into the room; surfaces behind the player aren't being read.
+  if (debugOn) {
+    var camPos = inXR ? renderer.xr.getCamera().getWorldPosition(_dbgCamPos)
+                      : camera.position;
+    var cx = layout.hoard.x, cz = layout.hoard.z;
+    if (layout.floorPoly && layout.floorPoly.length >= 3) {
+      var cen = polyCentroid(layout.floorPoly); cx = cen.x; cz = cen.z;
+    }
+    var dx = camPos.x - cx, dz = camPos.z - cz, dl = Math.hypot(dx, dz);
+    if (dl > 0.05) {
+      debugGroup.position.set((dx / dl) * 0.045, 0.02, (dz / dl) * 0.045);
+    } else {
+      debugGroup.position.set(0, 0.02, 0);
+    }
+  } else {
+    debugGroup.position.set(0, 0, 0);
+  }
   if (!inXR) return;
   var xrCam = renderer.xr.getCamera();
   xrCam.getWorldPosition(_dbgCamPos);
@@ -1062,9 +1305,10 @@ function makeDragon() {
     var spike = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.03, 5), hornMat);
     spike.position.set(0, 0.045 - i * 0.008, -0.01 + i * 0.035); spike.rotation.x = -0.4; g.add(spike);
   }
-  var muzzleGlow = glowSprite(0xffa040, 0.09, 0); muzzleGlow.position.set(0, 0, -0.16); g.add(muzzleGlow);
+  var muzzleGlow = glowSprite(0xffa040, 0.081, 0); muzzleGlow.position.set(0, 0, -0.16); g.add(muzzleGlow);
   g.userData.muzzleGlow = muzzleGlow;
   g.userData.muzzleLocal = new THREE.Vector3(0, 0, -0.16);
+  g.scale.setScalar(WS);   // held dragon shrinks with the world
   return g;
 }
 var previewDragon = makeDragon();
@@ -1072,12 +1316,86 @@ previewDragon.position.set(0.21, -0.20, -0.42);
 previewDragon.rotation.y = -0.06;
 camera.add(previewDragon);
 
-/* in-world HUD sprite (visible in XR where DOM is not) */
+/* In-world status UI (visible in XR where DOM is not). It used to
+   hover over the hoard, close to the player and blocking the view of
+   the room; now it is a flat panel mounted on the wall directly in
+   front of the player (see positionHudOnWall), sized by distance so
+   it stays readable without looming. */
 var hudCanvas = document.createElement("canvas"); hudCanvas.width = 512; hudCanvas.height = 160;
 var hudTex = new THREE.CanvasTexture(hudCanvas); hudTex.colorSpace = THREE.SRGBColorSpace;
-var hudSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: hudTex, transparent: true,
-  depthWrite: false, opacity: 0.95 }));
-hudSprite.scale.set(0.62, 0.194, 1); hudSprite.visible = false; scene.add(hudSprite);
+var hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 160 / 512),
+  new THREE.MeshBasicMaterial({ map: hudTex, transparent: true,
+    depthWrite: false, opacity: 0.96 }));
+hudMesh.renderOrder = 15; hudMesh.visible = false; hudMesh.frustumCulled = false;
+scene.add(hudMesh);
+var hudSprite = hudMesh;   // legacy alias: visibility toggles use this name
+/* Mount the status panel on the wall/boundary directly in front of
+   the player: nearest floor-outline edge (or a substantial wall
+   segment closer than it) along the starting facing direction, just
+   inside the surface, flat against it, above portal-dome height.
+   Falls back to a point 2.7m ahead when no geometry is known yet;
+   xrState.hudAnchoredToGeometry tracks whether a real wall was used
+   so it re-anchors when room geometry arrives. */
+function positionHudOnWall(pos, fwd) {
+  function rayHit(ax, az, bx, bz) {
+    var sx = bx - ax, sz = bz - az;
+    var denom = fwd.x * sz - fwd.z * sx;
+    if (Math.abs(denom) < 1e-9) return -1;
+    var qx = ax - pos.x, qz = az - pos.z;
+    var t = (qx * sz - qz * sx) / denom;
+    var u = (qx * fwd.z - qz * fwd.x) / denom;
+    return (t >= 0.55 && u >= 0 && u <= 1) ? t : -1;
+  }
+  var hit = null;   // {t, x, z, inX, inZ, maxY}
+  if (layout.floorPoly && layout.floorPoly.length >= 3) {
+    var poly = layout.floorPoly;
+    for (var i = 0; i < poly.length; i++) {
+      var a = poly[i], b = poly[(i + 1) % poly.length];
+      var t = rayHit(a.x, a.z, b.x, b.z);
+      if (t < 0 || (hit && t >= hit.t)) continue;
+      var n = edgeInwardNormal(a.x, a.z, b.x, b.z, poly);
+      hit = { t: t, x: pos.x + fwd.x * t, z: pos.z + fwd.z * t,
+              inX: n.x, inZ: n.z, maxY: 0 };
+    }
+  }
+  for (var wi = 0; wi < layout.wallSegments.length; wi++) {
+    var w = layout.wallSegments[wi];
+    var wlen = Math.hypot(w.bx - w.ax, w.bz - w.az);
+    if (wlen < 0.9 || w.maxY < layout.floorY + 1.25) continue;
+    var wt = rayHit(w.ax, w.az, w.bx, w.bz);
+    if (wt < 0) continue;
+    // a wall segment only beats the outline edge if clearly closer
+    // (an interior partition in front of the player); otherwise the
+    // outline is the room boundary and wins
+    if (hit && wt > hit.t - 0.25) continue;
+    var wex = (w.bx - w.ax) / wlen, wez = (w.bz - w.az) / wlen;
+    var wnx = -wez, wnz = wex;
+    if (wnx * fwd.x + wnz * fwd.z > 0) { wnx = -wnx; wnz = -wnz; }
+    hit = { t: wt, x: pos.x + fwd.x * wt, z: pos.z + fwd.z * wt,
+            inX: wnx, inZ: wnz, maxY: w.maxY };
+  }
+  var dist, hx, hz, inX, inZ;
+  if (hit) {
+    dist = hit.t; inX = hit.inX; inZ = hit.inZ;
+    hx = hit.x + inX * 0.035; hz = hit.z + inZ * 0.035;
+  } else {
+    dist = 2.7; inX = -fwd.x; inZ = -fwd.z;
+    hx = pos.x + fwd.x * dist; hz = pos.z + fwd.z * dist;
+  }
+  var y = clamp(pos.y + 0.02, layout.floorY + 1.28, layout.floorY + 1.68);
+  if (hit && hit.maxY) {
+    y = clamp(Math.min(y, hit.maxY - 0.22), layout.floorY + 1.05, layout.floorY + 1.68);
+  }
+  var width = clamp(dist * 0.30, 0.52, 1.05) * WS;
+  hudMesh.scale.set(width, width, 1);
+  hudMesh.position.set(hx, y, hz);
+  hudMesh.lookAt(hx + inX, y, hz + inZ);
+  if (typeof xrState !== "undefined") {
+    xrState.hudWallDist = dist;
+    xrState.hudAnchoredToGeometry = !!hit;
+  }
+  return !!hit;
+}
 var hudDirty = true;
 function drawWorldHud() {
   var g = hudCanvas.getContext("2d");
@@ -1107,7 +1425,7 @@ for (var pInit = 0; pInit < PMAX; pInit++) pPos[pInit * 3 + 1] = -100;
 pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
 pGeo.setAttribute("color", new THREE.BufferAttribute(pCol, 3));
 pGeo.setAttribute("aAlpha", new THREE.BufferAttribute(pAlpha, 1));
-var pMat = new THREE.PointsMaterial({ size: 0.0175, map: glowTex, vertexColors: true,
+var pMat = new THREE.PointsMaterial({ size: 0.0158, map: glowTex, vertexColors: true,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true });
 /* Per-particle alpha, faded with life. Without it a dead/fading particle
    still writes the sprite's alpha with black RGB; over passthrough that
@@ -1141,6 +1459,7 @@ function spawnParticle(x, y, z, vx, vy, vz, life, colorHex, grav, drag) {
   pBaseCol[i3] = _c.r; pBaseCol[i3 + 1] = _c.g; pBaseCol[i3 + 2] = _c.b;
 }
 function burst(x, y, z, count, speed, life, colors, grav, upBias) {
+  speed *= WS;   // spark travel shrinks with the world
   count = Math.max(1, Math.round(count * particleScale));
   for (var i = 0; i < count; i++) {
     var a = rand(0, TAU), e = rand(-1, 1), s = speed * rand(0.25, 1);
@@ -1230,24 +1549,24 @@ function updateBubbles(dt, time) {
 /* ---------------- projectiles (pooled) ---------------- */
 function makeFlameMesh() {
   var g = new THREE.Group();
-  var core = glowSprite(0xfff0b0, 0.16, 0.95); g.add(core);
-  var mid = glowSprite(0xff9a2e, 0.30, 0.75); g.add(mid);
-  var tail = glowSprite(0xff5a1e, 0.42, 0.4); tail.position.z = 0.10; g.add(tail);
+  var core = glowSprite(0xfff0b0, 0.144, 0.95); g.add(core);
+  var mid = glowSprite(0xff9a2e, 0.27, 0.75); g.add(mid);
+  var tail = glowSprite(0xff5a1e, 0.378, 0.4); tail.position.z = 0.09; g.add(tail);
   g.visible = false; scene.add(g);
   return g;
 }
 function makeFireballMesh() {
   var g = new THREE.Group();
-  var core = new THREE.Mesh(new THREE.SphereGeometry(0.0275, 14, 12),
+  var core = new THREE.Mesh(new THREE.SphereGeometry(0.0248, 14, 12),
     new THREE.MeshBasicMaterial({ color: 0xffe9a8 }));
   g.add(core);
   var shellMat = new THREE.ShaderMaterial({
     vertexShader: shieldShader.vertexShader, fragmentShader: shieldShader.fragmentShader,
     uniforms: { uColor: { value: new THREE.Color(0xff6a1a) }, uTime: { value: 0 }, uPulse: { value: 0.8 } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-  var shell = new THREE.Mesh(new THREE.SphereGeometry(0.0525, 18, 14), shellMat);
+  var shell = new THREE.Mesh(new THREE.SphereGeometry(0.0473, 18, 14), shellMat);
   shell.renderOrder = 9; g.add(shell);
-  var glow = glowSprite(0xff8c3a, 0.275, 0.8); g.add(glow);
+  var glow = glowSprite(0xff8c3a, 0.248, 0.8); g.add(glow);
   g.visible = false; scene.add(g);
   g.userData.shellMat = shellMat;
   return g;
@@ -1266,7 +1585,7 @@ for (var fi = 0; fi < 6; fi++) {
 /* wizard haste beams (pooled cylinders) */
 var beams = [];
 for (var bei = 0; bei < 8; bei++) {
-  var beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1, 6, 1, true),
+  var beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.0072, 0.0072, 1, 6, 1, true),
     new THREE.MeshBasicMaterial({ color: 0x7ad0ff, transparent: true, opacity: 0.75,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   beamMesh.visible = false; beamMesh.renderOrder = 8; scene.add(beamMesh);
@@ -1292,7 +1611,7 @@ var guideGeo = new THREE.BufferGeometry();
 guideGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
 var guideLine = new THREE.Line(guideGeo, guideMat);
 guideLine.frustumCulled = false; guideLine.renderOrder = 8; scene.add(guideLine);
-var reticle = new THREE.Mesh(new THREE.RingGeometry(0.035, 0.05, 24),
+var reticle = new THREE.Mesh(new THREE.RingGeometry(0.0315, 0.045, 24),
   new THREE.MeshBasicMaterial({ color: 0xffd34d, transparent: true, opacity: 0.9,
     side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
 reticle.renderOrder = 8; scene.add(reticle);
@@ -1300,7 +1619,7 @@ reticle.renderOrder = 8; scene.add(reticle);
 var ARC_POINTS = 42;
 var arcGeo = new THREE.BufferGeometry();
 arcGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(ARC_POINTS * 3), 3));
-var arcPoints = new THREE.Points(arcGeo, new THREE.PointsMaterial({ size: 0.045, map: glowTex,
+var arcPoints = new THREE.Points(arcGeo, new THREE.PointsMaterial({ size: 0.0405, map: glowTex,
   color: 0xffa040, transparent: true, opacity: 0.95, depthWrite: false,
   blending: THREE.AdditiveBlending, sizeAttenuation: true }));
 arcPoints.frustumCulled = false; arcPoints.visible = false; arcPoints.renderOrder = 8; scene.add(arcPoints);
@@ -1652,12 +1971,12 @@ function poseUnit(u, time) {
 }
 
 /* ---------------- gold pieces (pooled, instanced) ---------------- */
-var goldNuggets = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.034, 0),
+var goldNuggets = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.0306, 0),
   new THREE.MeshStandardMaterial({ color: 0xffc93c, roughness: 0.25, metalness: 0.9,
     emissive: 0x7a4d00, emissiveIntensity: 0.7, flatShading: true }), CFG.goldCount);
 goldNuggets.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 goldNuggets.frustumCulled = false; scene.add(goldNuggets);
-var goldCoins = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.040, 0.040, 0.009, 14),
+var goldCoins = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.036, 0.036, 0.0081, 14),
   new THREE.MeshStandardMaterial({ color: 0xffd34d, roughness: 0.3, metalness: 0.9,
     emissive: 0x6b4400, emissiveIntensity: 0.6 }), CFG.goldCount);
 goldCoins.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1670,17 +1989,17 @@ for (var gi = 0; gi < CFG.goldCount; gi++) {
     tx: 0, ty: 0, tz: 0, throwT: 0, throwDur: 1, sx: 0, sy: 0, sz: 0, restT: 0 });
 }
 /* One stealable piece's spot in the pile: a small layered heap
-   (~0.38m across, ~0.10m tall) made only of the pieces themselves. */
+   (~0.34m across, ~0.09m tall) made only of the pieces themselves. */
 function hoardGoldSpot(i) {
   var layer = i < 16 ? 0 : (i < 25 ? 1 : 2);
   var inLayer = layer === 0 ? i : (layer === 1 ? i - 16 : i - 25);
   var layerCount = layer === 0 ? 16 : (layer === 1 ? 9 : 5);
   var a = (inLayer / layerCount) * TAU + layer * 0.7 + rand(-0.18, 0.18);
-  var r = layer === 0 ? rand(0.10, 0.165) : (layer === 1 ? rand(0.045, 0.105) : rand(0.0, 0.05));
+  var r = layer === 0 ? rand(0.09, 0.149) : (layer === 1 ? rand(0.041, 0.095) : rand(0.0, 0.045));
   return {
     x: layout.hoard.x + Math.cos(a) * r,
     z: layout.hoard.z + Math.sin(a) * r,
-    y: layout.hoard.y + 0.038 + layer * 0.030
+    y: layout.hoard.y + 0.034 + layer * 0.027
   };
 }
 function resetGold() {
@@ -1703,7 +2022,7 @@ function poseGold(time) {
     var sparkle = 1 + Math.sin(time * 3.4 + g.spin * 3) * 0.07;
     setPart(goldNuggets, i, g.x, g.y, g.z, g.spin, time * 0.7 + g.spin, 0,
       sparkle, sparkle * 0.82, sparkle);
-    setPart(goldCoins, i, g.x, g.y - 0.026, g.z, 0.12, g.spin, 0.08, 1, 1, 1);
+    setPart(goldCoins, i, g.x, g.y - 0.0234, g.z, 0.12, g.spin, 0.08, 1, 1, 1);
   }
   goldNuggets.instanceMatrix.needsUpdate = true;
   goldCoins.instanceMatrix.needsUpdate = true;
@@ -1759,29 +2078,29 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     u.vx = u.vy = u.vz = 0; u.supportT = 0; u.retargetT = rand(0, 0.3);
     // size variation: mostly 5-8in, rare tiny cutpurse / big knight
     u.h = T.h * rand(0.92, 1.10);
-    if (type === "cutpurse" && Math.random() < 0.12) u.h = rand(0.082, 0.10);   // ~3.5in scout
-    if (type === "knight" && Math.random() < 0.15) u.h = rand(0.24, 0.29);     // ~10-11in brute
+    if (type === "cutpurse" && Math.random() < 0.12) u.h = rand(0.074, 0.09);   // tiny scout
+    if (type === "knight" && Math.random() < 0.15) u.h = rand(0.216, 0.261);   // big brute
     u.w = type === "dwarf" ? 1.45 : (type === "knight" ? 1.18 : 1.0);
     var p = layout.portals[portalIdx];
     var dir = layout.portalDirs[portalIdx];
     // emerge from the semicircular portal on the wall: just inside the
     // dome, offset along the wall, visible there while staging
-    var lat = rand(-0.15, 0.15);
-    u.x = p.x + dir.x * 0.09 - dir.z * lat;
-    u.z = p.z + dir.z * 0.09 + dir.x * lat;
-    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.10, 0.04);
+    var lat = rand(-0.135, 0.135);
+    u.x = p.x + dir.x * 0.081 - dir.z * lat;
+    u.z = p.z + dir.z * 0.081 + dir.x * lat;
+    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.09, 0.04);
     u.x = spawnPt.x; u.z = spawnPt.z;
     u.y = layout.floorY;
     // exit point: fan out through the dome's floor perimeter, staying
     // within the room-side hemisphere
     var baseAng = Math.atan2(dir.x, dir.z);
     var exitAng = baseAng + rand(-0.75, 0.75);
-    u.exitX = p.x + Math.sin(exitAng) * (CFG.portalRadius + 0.34);
-    u.exitZ = p.z + Math.cos(exitAng) * (CFG.portalRadius + 0.34);
-    var exitPt = clampPointToRoom({ x: u.exitX, z: u.exitZ }, 0.12, 0.10);
+    u.exitX = p.x + Math.sin(exitAng) * (CFG.portalRadius + 0.306);
+    u.exitZ = p.z + Math.cos(exitAng) * (CFG.portalRadius + 0.306);
+    var exitPt = clampPointToRoom({ x: u.exitX, z: u.exitZ }, 0.11, 0.09);
     u.exitX = exitPt.x; u.exitZ = exitPt.z;
     u.yaw = exitAng;
-    u.lastX = u.x; u.lastZ = u.z; u.stuckT = 0;
+    u.lastX = u.x; u.lastZ = u.z; u.stuckT = 0; u.pathUntil = 0;
     paintUnit(u);
     portals[portalIdx].pulse = 1;
     return u;
@@ -1983,7 +2302,7 @@ function hitUnit(u, dmg, fromX, fromZ) {
   dropCarriedGold(u, 0.8);
   // knockback shove away from the shot
   var dx = u.x - fromX, dz = u.z - fromZ, dl = Math.hypot(dx, dz) || 1;
-  u.vx += (dx / dl) * 0.55; u.vz += (dz / dl) * 0.55;
+  u.vx += (dx / dl) * 0.50; u.vz += (dz / dl) * 0.50;
   stunUnit(u, u.type === "knight" ? 0.45 : 0.7, false);
   AudioSys.bonk();
   return true;
@@ -2000,7 +2319,45 @@ function launchUnit(u, vx, vy, vz) {
 }
 
 /* ---------------- steering helpers ---------------- */
+/* Route around a concave notch (closet): if the straight line to the
+   target leaves the floor outline, steer via the reflex-corner
+   waypoint that gives the shortest inside route. Cached per unit for
+   0.35s (or until the target moves / waypoint is reached) so the
+   segment tests stay cheap at 50+ raiders. */
+function pathWaypoint(u, tx, tz) {
+  var poly = layout.floorPoly;
+  if (!poly || poly.length < 3) return { x: tx, z: tz };
+  var now = G.time;
+  if (u.pathUntil && now < u.pathUntil &&
+      Math.hypot(tx - u.pathTx, tz - u.pathTz) < 0.25) {
+    var wpDist = Math.hypot(u.pathX - u.x, u.pathZ - u.z);
+    var isFinal = Math.hypot(u.pathX - tx, u.pathZ - tz) < 0.01;
+    if (isFinal || wpDist > 0.14) return { x: u.pathX, z: u.pathZ };
+  }
+  var wx = tx, wz = tz;
+  if (!segmentInsidePoly(u.x, u.z, tx, tz, poly, 0.03)) {
+    var reflex = reflexWaypoints(poly);
+    var best = null, bestScore = 1e9;
+    for (var i = 0; i < reflex.length; i++) {
+      var r = reflex[i];
+      var legA = segmentInsidePoly(u.x, u.z, r.x, r.z, poly, 0.03);
+      var legB = segmentInsidePoly(r.x, r.z, tx, tz, poly, 0.03);
+      var score = Math.hypot(r.x - u.x, r.z - u.z) +
+                  Math.hypot(tx - r.x, tz - r.z) +
+                  (legA ? 0 : 3) + (legB ? 0 : 3);
+      if (score < bestScore) { bestScore = score; best = r; }
+    }
+    if (best) { wx = best.x; wz = best.z; }
+  }
+  u.pathX = wx; u.pathZ = wz; u.pathTx = tx; u.pathTz = tz;
+  u.pathUntil = now + 0.35;
+  return { x: wx, z: wz };
+}
 function steerToward(u, tx, tz, speed, dt) {
+  if (u.state !== "attract" && u.state !== "staging") {
+    var wp = pathWaypoint(u, tx, tz);
+    tx = wp.x; tz = wp.z;
+  }
   var dx = tx - u.x, dz = tz - u.z;
   var d = Math.hypot(dx, dz);
   if (d < 0.001) { u.vx = 0; u.vz = 0; return 0; }
@@ -2016,7 +2373,7 @@ function steerToward(u, tx, tz, speed, dt) {
     var cx = clamp(u.x, o.minX, o.maxX), cz = clamp(u.z, o.minZ, o.maxZ);
     var ox = u.x - cx, oz = u.z - cz;
     var od = Math.hypot(ox, oz);
-    var margin = 0.30;
+    var margin = 0.27;
     if (od < margin) {
       if (od < 0.001) { ox = u.x - (o.minX + o.maxX) / 2; oz = u.z - (o.minZ + o.maxZ) / 2; od = Math.hypot(ox, oz) || 1; }
       var push = (1 - od / margin) * sp * 1.7;
@@ -2026,7 +2383,26 @@ function steerToward(u, tx, tz, speed, dt) {
       dvz += (ox / od) * push * 0.55 * Math.sign(dx * -oz + dz * ox || 1);
     }
   }
-  var accel = 6.5;
+  // floor-outline avoidance: near a boundary (closet notch walls
+  // included) push in along the true inward normal and slide
+  // tangentially toward the target, instead of grinding into the wall.
+  // Skipped when the target itself is at the boundary (portal escape).
+  if (layout.floorPoly && layout.floorPoly.length >= 3) {
+    var edge = polyEdgeDist(u.x, u.z, layout.floorPoly);
+    var targetEdgeD = polyEdgeDist(tx, tz, layout.floorPoly).d;
+    var bMargin = 0.20;
+    if (edge.d < bMargin && targetEdgeD > 0.10 &&
+        Math.hypot(tx - u.x, tz - u.z) > 0.30) {
+      var bn = edgeInwardNormal(edge.ax, edge.az, edge.bx, edge.bz, layout.floorPoly);
+      var bPush = (1 - edge.d / bMargin) * sp * 1.6;
+      dvx += bn.x * bPush; dvz += bn.z * bPush;
+      var btx = -bn.z, btz = bn.x;
+      var tangSign = Math.sign(dx * btx + dz * btz) || 1;
+      dvx += btx * bPush * 0.5 * tangSign;
+      dvz += btz * bPush * 0.5 * tangSign;
+    }
+  }
+  var accel = 5.85;
   u.vx += clamp(dvx - u.vx, -accel * dt, accel * dt);
   u.vz += clamp(dvz - u.vz, -accel * dt, accel * dt);
   return d;
@@ -2039,7 +2415,7 @@ function integrateUnit(u, dt) {
     if (u.y <= gy) { u.y = gy; u.vy = 0; }
   } else { u.y = gy; u.vy = 0; }
   // hard room collision: floor outline, walls, furniture
-  collideCircleWithRoom(u, 0.07, u.y, u.y + u.h, false);
+  collideCircleWithRoom(u, 0.063, u.y, u.y + u.h, false);
   // face movement
   var sp2 = u.vx * u.vx + u.vz * u.vz;
   if (sp2 > 0.004 && u.state !== "stunned" && u.state !== "launched") {
@@ -2060,7 +2436,7 @@ function unitSpeed(u) {
 function insidePortal(u) {
   for (var p = 0; p < 2; p++) {
     var dx = u.x - layout.portals[p].x, dz = u.z - layout.portals[p].z;
-    if (dx * dx + dz * dz < 0.20 * 0.20) return p;
+    if (dx * dx + dz * dz < 0.18 * 0.18) return p;
   }
   return -1;
 }
@@ -2099,9 +2475,9 @@ function updateUnit(u, dt) {
   switch (u.state) {
     case "attract": {
       var ang = u.seed + G.time * 0.35;
-      var tx = layout.hoard.x + Math.cos(ang) * 0.92;
-      var tz = layout.hoard.z + Math.sin(ang) * 0.92;
-      steerToward(u, tx, tz, 0.34, dt);
+      var tx = layout.hoard.x + Math.cos(ang) * 0.83;
+      var tz = layout.hoard.z + Math.sin(ang) * 0.83;
+      steerToward(u, tx, tz, 0.306, dt);
       integrateUnit(u, dt);
       break;
     }
@@ -2132,7 +2508,7 @@ function updateUnit(u, dt) {
       }
       var dg = steerToward(u, g.x, g.z, unitSpeed(u), dt);
       integrateUnit(u, dt);
-      var reach = g.y > u.y + 0.18 ? 0.36 : 0.11;   // reach up onto a table
+      var reach = g.y > u.y + 0.162 ? 0.324 : 0.099;   // reach up onto a table
       if (dg < reach && Math.abs(u.y - (g.y - 0.05)) < 0.75) {
         u.state = "pickup"; u.stateT = 0; u.vx = u.vz = 0;
       }
@@ -2161,7 +2537,7 @@ function updateUnit(u, dt) {
       var pg = u.targetGold >= 0 ? gold[u.targetGold] : null;
       if (u.stateT >= 0.55) {
         if (pg && (pg.state === "hoard" || pg.state === "loose") &&
-            dist2XZ(u.x, u.z, pg.x, pg.z) < 0.30) {
+            dist2XZ(u.x, u.z, pg.x, pg.z) < 0.243) {
           pg.state = "carried"; pg.carrier = u.idx; pg.claimedBy = -1;
           u.carry.push(pg.idx); u.targetGold = -1;
           AudioSys.pickup();
@@ -2204,9 +2580,9 @@ function updateUnit(u, dt) {
       }
       if (ally) {
         var ad = Math.sqrt(dist2XZ(u.x, u.z, ally.x, ally.z));
-        if (ad > 0.85) {
+        if (ad > 0.765) {
           steerToward(u, ally.x, ally.z, unitSpeed(u) * 1.12, dt);
-        } else if (ad < 0.42) {
+        } else if (ad < 0.378) {
           steerToward(u, u.x + (u.x - ally.x), u.z + (u.z - ally.z), unitSpeed(u) * 0.6, dt);
         } else {
           u.vx *= 0.85; u.vz *= 0.85;
@@ -2279,7 +2655,7 @@ function updateUnit(u, dt) {
       u.x += u.vx * dt; u.z += u.vz * dt; u.y += u.vy * dt;
       var gy2 = groundYAt(u.x, u.z, u.y + 0.05);
       var preSpeed = Math.hypot(u.vx, u.vz);
-      if (collideCircleWithRoom(u, 0.08, u.y, u.y + u.h, true) && preSpeed > 1.3) {
+      if (collideCircleWithRoom(u, 0.072, u.y, u.y + u.h, true) && preSpeed > 1.17) {
         // slammed into a wall / furniture side
         AudioSys.bonk();
         burst(u.x, u.y + u.h * 0.6, u.z, 8, 0.5, 0.4, [0xd8c3a5, 0xffe082], 0.5, 0.3);
@@ -2308,7 +2684,7 @@ function updateUnit(u, dt) {
           var o2 = units[j];
           if (!o2.active || o2 === u || !o2.emerged) continue;
           if (o2.state === "staging" || o2.state === "launched") continue;
-          var rr = 0.075 + o2.h * 0.32;
+          var rr = 0.068 + o2.h * 0.32;
           if (dist2XZ(u.x, u.z, o2.x, o2.z) < rr * rr &&
               Math.abs(u.y - o2.y) < 0.35) {
             var massF = TYPES[u.type].mass / TYPES[o2.type].mass;
@@ -2388,7 +2764,7 @@ function doRelayThrow(u) {
     g.throwTarget = -1;
     var p = layout.portals[u.exitPortal];
     g.tx = u.x + (p.x - u.x) * 0.4; g.tz = u.z + (p.z - u.z) * 0.4;
-    g.ty = layout.floorY + 0.04;
+    g.ty = layout.floorY + 0.036;
   }
   var d = Math.hypot(g.tx - g.sx, g.tz - g.sz);
   g.throwDur = clamp(d / 1.5, 0.35, 1.1);
@@ -2406,7 +2782,7 @@ function separateUnits(dt) {
       var b = units[j];
       if (!b.active || b.state === "launched" || b.state === "staging") continue;
       var dx = b.x - a.x, dz = b.z - a.z;
-      var rr = 0.085 + (a.h + b.h) * 0.16;
+      var rr = 0.077 + (a.h + b.h) * 0.16;
       var d2 = dx * dx + dz * dz;
       if (d2 > rr * rr || d2 < 1e-6) continue;
       var d = Math.sqrt(d2), push = (rr - d) * 0.5 * clamp(dt * 14, 0, 1);
@@ -2434,7 +2810,7 @@ function updateGold(dt, time) {
       } else if (u.type === "wizard") {
         // levitating beside the wizard
         var a = time * 2.4 + g.spin;
-        g.x = u.x + Math.cos(a) * 0.14; g.z = u.z + Math.sin(a) * 0.14;
+        g.x = u.x + Math.cos(a) * 0.126; g.z = u.z + Math.sin(a) * 0.126;
         g.y = u.y + u.h * 0.95 + Math.sin(time * 3.2 + g.spin) * 0.025;
         if (Math.random() < dt * 10) {
           spawnParticle(g.x, g.y - 0.04, g.z, 0, -0.08, 0, 0.4, 0x7ad0ff, 0, 1);
@@ -2452,7 +2828,7 @@ function updateGold(dt, time) {
       if (ally && ally.active) { g.tx = ally.x; g.tz = ally.z; g.ty = ally.y + ally.h * 0.95; }
       g.x = lerp(g.sx, g.tx, k);
       g.z = lerp(g.sz, g.tz, k);
-      g.y = lerp(g.sy, g.ty, k) + Math.sin(k * Math.PI) * 0.34;
+      g.y = lerp(g.sy, g.ty, k) + Math.sin(k * Math.PI) * 0.306;
       if (k >= 1) {
         var cap = ally ? (ally.type === "dwarf" ? 2 : 1) : 0;
         if (ally && ally.active && ally.carry.length < cap &&
@@ -2473,7 +2849,7 @@ function updateGold(dt, time) {
         recountGold();
       }
     } else if (g.state === "loose") {
-      var gy = groundYAt(g.x, g.z, g.y + 0.02) + 0.038;
+      var gy = groundYAt(g.x, g.z, g.y + 0.02) + 0.034;
       if (g.y > gy + 0.001 || Math.abs(g.vy) > 0.01) {
         g.vy -= 6.8 * dt;
         g.x += g.vx * dt; g.z += g.vz * dt; g.y += g.vy * dt;
@@ -2488,11 +2864,11 @@ function updateGold(dt, time) {
         g.x += g.vx * dt; g.z += g.vz * dt;
         var fr = Math.max(0, 1 - dt * 4.5);
         g.vx *= fr; g.vz *= fr;
-        g.y = groundYAt(g.x, g.z, g.y + 0.02) + 0.038;
+        g.y = groundYAt(g.x, g.z, g.y + 0.02) + 0.034;
       }
       // stay inside the room; never rest inside furniture volume
       // (unreachable gold soft-locks seekers)
-      collideCircleWithRoom(g, 0.04, g.y - 0.04, g.y + 0.04, true);
+      collideCircleWithRoom(g, 0.036, g.y - 0.036, g.y + 0.036, true);
       // sparkle so loose gold reads across the room
       if (Math.random() < dt * 1.6) {
         spawnParticle(g.x, g.y + 0.03, g.z, 0, 0.14, 0, 0.5, 0xffd34d, 0.1, 1);
@@ -2593,9 +2969,9 @@ function explode(pos) {
     u.hp -= dmg;
     if (u.hp <= 0) { vaporizeUnit(u); continue; }
     var inv = 1 / (d || 0.05);
-    var push = (2.6 * fall + 0.7) / TYPES[u.type].mass;
+    var push = (2.34 * fall + 0.63) / TYPES[u.type].mass;
     if (shielded) push *= 0.45;
-    launchUnit(u, dx * inv * push, 1.5 * fall + 0.55, dz * inv * push);
+    launchUnit(u, dx * inv * push, 1.35 * fall + 0.50, dz * inv * push);
   }
   // loose gold gets scattered (risk: toward a portal!)
   for (var j = 0; j < gold.length; j++) {
@@ -2608,9 +2984,9 @@ function explode(pos) {
     var gfall = clamp(1 - gd / R, 0.15, 1);
     if (g.state === "hoard") { g.state = "loose"; g.claimedBy = -1; }
     var ginv = 1 / (gd || 0.05);
-    g.vx += gx * ginv * 1.35 * gfall + rand(-0.15, 0.15);
-    g.vz += gz * ginv * 1.35 * gfall + rand(-0.15, 0.15);
-    g.vy = Math.max(g.vy, 1.05 * gfall);
+    g.vx += gx * ginv * 1.22 * gfall + rand(-0.135, 0.135);
+    g.vz += gz * ginv * 1.22 * gfall + rand(-0.135, 0.135);
+    g.vy = Math.max(g.vy, 0.95 * gfall);
     g.y += 0.02;
   }
   recountGold();
@@ -2628,7 +3004,7 @@ function segmentHitUnit(a, b, pad) {
     for (var s = 0; s < 2; s++) {
       var cx = u.x, cz = u.z;
       var cy = u.y + u.h * (s === 0 ? 0.42 : 0.88);
-      var r = (s === 0 ? u.h * 0.34 : u.h * 0.24) + (pad || 0.035);
+      var r = (s === 0 ? u.h * 0.34 : u.h * 0.24) + (pad || 0.032);
       var t = ((cx - a.x) * abx + (cy - a.y) * aby + (cz - a.z) * abz) / abLen2;
       t = clamp(t, 0, 1);
       var px = a.x + abx * t - cx, py = a.y + aby * t - cy, pz = a.z + abz * t - cz;
@@ -2656,7 +3032,7 @@ function updateProjectiles(dt, time) {
         rand(-0.15, 0.15), rand(0.05, 0.3), rand(-0.15, 0.15),
         rand(0.18, 0.38), FLAME_COLORS[randi(1, 4)], 0.7, 2.2);
     }
-    var hit = segmentHitUnit(_pa, _pb, 0.04);
+    var hit = segmentHitUnit(_pa, _pb, 0.036);
     var dirLen = _pb.distanceTo(_pa);
     _bv1.subVectors(_pb, _pa).normalize();
     var surfDist = rayHitDistance(_pa, _bv1, dirLen + 0.001);
@@ -2703,7 +3079,7 @@ function updateProjectiles(dt, time) {
         -f.vel.x * 0.12 + rand(-0.2, 0.2), rand(0.1, 0.5), -f.vel.z * 0.12 + rand(-0.2, 0.2),
         rand(0.3, 0.65), FLAME_COLORS[randi(0, 4)], 0.9, 1.8);
     }
-    var hitU = segmentHitUnit(_pa, _pb, 0.075);
+    var hitU = segmentHitUnit(_pa, _pb, 0.068);
     _bv1.subVectors(_pb, _pa);
     var segLen = _bv1.length(); _bv1.normalize();
     var sd = rayHitDistance(_pa, _bv1, segLen + 0.001);
@@ -2871,7 +3247,7 @@ function updateAim() {
     // if that controller has no pose yet, try the other
     if (!ctrl.visible && xrControllers[1 - idx].visible) { idx = 1 - idx; ctrl = xrControllers[idx]; }
     ctrl.updateWorldMatrix(true, false);
-    _aimV1.set(0, 0, -0.19).applyMatrix4(ctrl.matrixWorld);   // dragon snout tip
+    _aimV1.set(0, 0, -0.171).applyMatrix4(ctrl.matrixWorld);   // dragon snout tip
     aim.origin.copy(_aimV1);
     ctrl.getWorldQuaternion(_aimQ);
     aim.dir.set(0, 0.02, -1).applyQuaternion(_aimQ).normalize();
@@ -2904,7 +3280,7 @@ function updateGuides(time) {
   var hitD = rayHitDistance(aim.origin, aim.dir, CFG.flameRange);
   _aimV1.copy(aim.origin).addScaledVector(aim.dir, hitD);
   for (var p = 0; p < 2; p++) {
-    if (dist2XZ(_aimV1.x, _aimV1.z, layout.portals[p].x, layout.portals[p].z) < 0.85) G.aimPortal = p;
+    if (dist2XZ(_aimV1.x, _aimV1.z, layout.portals[p].x, layout.portals[p].z) < 0.69) G.aimPortal = p;
   }
   if (!aim.armed) {
     var gp = guideGeo.attributes.position.array;
@@ -2965,7 +3341,7 @@ function updateGuides(time) {
     var held = performance.now() - aim.pressT;
     var k = clamp(held / CFG.holdMs, 0, 1);
     dragon.userData.muzzleGlow.material.opacity = 0.25 + k * 0.75;
-    dragon.userData.muzzleGlow.scale.setScalar(0.07 + k * 0.13);
+    dragon.userData.muzzleGlow.scale.setScalar(0.063 + k * 0.117);
     dragon.userData.jaw.position.y = -0.022 - k * 0.016;
     dragon.userData.nostrils.forEach(function (n) { n.material.opacity = k * 0.9; });
     if (held >= CFG.holdMs && !aim.armed) {
@@ -2989,7 +3365,8 @@ var xrBtn = document.getElementById("xrBtn");
 var xrState = {
   supported: false, session: null, layoutPlaced: false,
   planesSeen: 0, meshesSeen: 0, floorFound: false, furnitureFound: 0,
-  mappingNote: "", startedAtMs: 0, playerPos: null, fwd: null
+  mappingNote: "", startedAtMs: 0, playerPos: null, fwd: null,
+  hudWallDist: 0, hudAnchoredToGeometry: false
 };
 function setXrStatus(msg) { xrStatusEl.textContent = msg; }
 function xrErrorText(err) {
@@ -3137,6 +3514,7 @@ function clearRoomRecords() {
   room.planeRecords.clear(); room.meshRecords.clear();
   room.planeLabels = {}; room.meshLabels = {};
   room.floorPoly = null; room.floorBounds = null;
+  xrState.hudWallDist = 0; xrState.hudAnchoredToGeometry = false;
   layout.floorPoly = null; layout.wallSegments = [];
 }
 function onXRStarted() {
@@ -3234,12 +3612,17 @@ function placementClear(x, z, inset, obstacleMargin) {
    point straight out the nearest side (which can dump the hoard at
    the player's feet when a coffee table sits mid-room). */
 function refinePlacementPoint(v, inset, obstacleMargin, playerPos, minPlayerDist) {
-  if (placementClear(v.x, v.z, inset, obstacleMargin)) return v;
+  function reachable(x, z) {
+    return !layout.floorPoly ||
+      segmentInsidePoly(playerPos.x, playerPos.z, x, z, layout.floorPoly, 0.04);
+  }
+  if (placementClear(v.x, v.z, inset, obstacleMargin) && reachable(v.x, v.z)) return v;
   var best = null, bestScore = 1e9;
   for (var dx = -1.8; dx <= 1.8; dx += 0.15) {
     for (var dz = -1.8; dz <= 1.8; dz += 0.15) {
       var x = v.x + dx, z = v.z + dz;
       if (!placementClear(x, z, inset, obstacleMargin)) continue;
+      if (!reachable(x, z)) continue;
       var score = Math.hypot(dx, dz);
       var pd = Math.hypot(x - playerPos.x, z - playerPos.z);
       if (pd < minPlayerDist) score += (minPlayerDist - pd) * 2.2;
@@ -3249,81 +3632,133 @@ function refinePlacementPoint(v, inset, obstacleMargin, playerPos, minPlayerDist
   if (best) { v.x = best.x; v.z = best.z; return v; }
   return clampPointToRoom(v, inset, obstacleMargin);
 }
-/* How far can we see floor ahead / sideways from the player? Samples
-   the detected floor polygon; falls back to generous defaults when
-   no geometry was granted. */
-function roomExtentAhead(pos, fwd, right) {
-  if (!layout.floorPoly) return { depth: 4.2, width: 5.4 };
-  var depth = 0.6;
-  for (var t = 0.2; t <= 6; t += 0.1) {
-    var x = pos.x + fwd.x * t, z = pos.z + fwd.z * t;
-    if (pointInPoly(x, z, layout.floorPoly)) depth = t;
-    else if (t > depth + 0.35) break;
+/* How far can we see floor ahead / sideways from the player?
+   Contiguous reach only: the walk stops at the FIRST exit from the
+   outline. The old version kept sampling past gaps (and took the
+   maximum sideways reach), which in a room with a closet notch
+   measured depth/width as if the room were its bounding rectangle
+   and aimed the desired portal spots inside the closet. */
+function roomExtentAhead(pos, fwd, right, baseDist) {
+  if (!layout.floorPoly) return { depth: 4.2, width: 5.4, left: 2.7, right: 2.7 };
+  var depth = 0.6, t;
+  for (t = 0.1; t <= 6; t += 0.05) {
+    if (pointInPoly(pos.x + fwd.x * t, pos.z + fwd.z * t, layout.floorPoly)) depth = t;
+    else break;
   }
-  var baseX = pos.x + fwd.x * Math.min(depth * 0.8, 3);
-  var baseZ = pos.z + fwd.z * Math.min(depth * 0.8, 3);
-  var left = 0, rght = 0, s;
-  for (s = 0.2; s <= 4; s += 0.1) {
-    if (pointInPoly(baseX - right.x * s, baseZ - right.z * s, layout.floorPoly)) left = s;
-    if (pointInPoly(baseX + right.x * s, baseZ + right.z * s, layout.floorPoly)) rght = s;
+  // measure sideways reach on the line where the portals will sit,
+  // so a closet that only intrudes at that depth shortens that side
+  var baseT = baseDist ? Math.min(baseDist, Math.max(0.4, depth - 0.08))
+                       : Math.min(depth * 0.82, 3);
+  var baseX = pos.x + fwd.x * baseT, baseZ = pos.z + fwd.z * baseT;
+  var left = 0, rght = 0, s2;
+  for (s2 = 0.05; s2 <= 4; s2 += 0.05) {
+    if (pointInPoly(baseX - right.x * s2, baseZ - right.z * s2, layout.floorPoly)) left = s2;
+    else break;
   }
-  return { depth: depth, width: Math.max(1.2, left + rght) };
+  for (s2 = 0.05; s2 <= 4; s2 += 0.05) {
+    if (pointInPoly(baseX + right.x * s2, baseZ + right.z * s2, layout.floorPoly)) rght = s2;
+    else break;
+  }
+  return { depth: depth, width: Math.max(1.2, left + rght), left: left, right: rght };
 }
 /* Is the WHOLE portal inside the room? (px,pz) is a point on a wall /
-   boundary line and (inx,inz) the candidate inward normal; the dome
-   center sits 0.04m inside that line. Every part of the semicircle
-   footprint — diameter endpoints, arc, the spawn strip where raiders
-   appear, and the exit landing — must lie within the detected floor
-   outline. This is a hard test, not a scoring penalty: a wall segment
-   that lies outside the floor outline (or a normal pointing out of
-   the room) can never win, however close it is to the desired spot. */
+   boundary line and (inx,inz) the inward normal; the dome center sits
+   0.04m inside that line. Every part of the semicircle footprint —
+   diameter strip, arc (densely sampled, three radii), the spawn strip
+   where raiders appear, and the exit landing — must lie within the
+   detected floor outline. Hard test, not a scoring penalty. */
 function portalFootprintClear(px, pz, inx, inz) {
   if (!layout.floorPoly || layout.floorPoly.length < 3) return true;
   var R = CFG.portalRadius, tx = -inz, tz = inx;
   function inside(x, z, strict) {
     if (pointInPoly(x, z, layout.floorPoly)) return true;
-    return !strict && polyEdgeDist(x, z, layout.floorPoly).d < 0.035;
+    return !strict && polyEdgeDist(x, z, layout.floorPoly).d < 0.03;
   }
   // dome center and the spawn strip: strictly inside, no tolerance
   if (!inside(px + inx * 0.04, pz + inz * 0.04, true)) return false;
-  for (var lat = -0.22; lat <= 0.221; lat += 0.11) {
-    if (!inside(px + inx * 0.13 + tx * lat, pz + inz * 0.13 + tz * lat, true)) return false;
+  for (var lat = -0.20; lat <= 0.201; lat += 0.10) {
+    if (!inside(px + inx * 0.08 + tx * lat, pz + inz * 0.08 + tz * lat, true)) return false;
+    if (!inside(px + inx * 0.16 + tx * lat, pz + inz * 0.16 + tz * lat, true)) return false;
   }
-  // semicircle footprint: diameter endpoints + arc, sampled at two radii
-  for (var ai = -4; ai <= 4; ai++) {
-    var a = (ai / 4) * (Math.PI / 2);
+  // diameter strip along the wall face (the flat semicircle's base)
+  for (var dlat = -R; dlat <= R + 0.001; dlat += R / 4) {
+    var endPt = Math.abs(Math.abs(dlat) - R) < 0.001;
+    if (!inside(px + inx * 0.02 + tx * dlat, pz + inz * 0.02 + tz * dlat, !endPt)) {
+      return false;
+    }
+  }
+  // semicircle footprint: arc sampled every 11.25 degrees, three radii,
+  // so a closet-notch corner cannot slip between samples
+  var radii = [0.35, 0.7, 1.0];
+  for (var ai = -8; ai <= 8; ai++) {
+    var a = (ai / 8) * (Math.PI / 2);
     var dx = inx * Math.cos(a) + tx * Math.sin(a);
     var dz = inz * Math.cos(a) + tz * Math.sin(a);
-    if (!inside(px + dx * R * 0.55 + inx * 0.04, pz + dz * R * 0.55 + inz * 0.04, false)) return false;
-    if (!inside(px + dx * R + inx * 0.04, pz + dz * R + inz * 0.04, false)) return false;
+    for (var ri = 0; ri < radii.length; ri++) {
+      if (!inside(px + dx * R * radii[ri] + inx * 0.04,
+                  pz + dz * R * radii[ri] + inz * 0.04, radii[ri] < 1)) return false;
+    }
   }
   // exit landing just past the dome perimeter
-  if (!inside(px + inx * (R + 0.38), pz + inz * (R + 0.38), false)) return false;
+  if (!inside(px + inx * (R + 0.31), pz + inz * (R + 0.31), false)) return false;
   return true;
 }
-/* Snap a desired portal spot onto the nearest wall segment or floor
-   boundary edge: the dome's flat face sits just inside that boundary
-   and the dome opens into the room. Candidates are sampled along
-   every edge, in BOTH normal directions, and must pass
-   portalFootprintClear; survivors are scored by distance to the
-   desired spot, with penalties for crowding the hoard/player/other
-   portal or facing away from the hoard. Furniture inside the dome
-   demotes a candidate to the loose tier. If no boundary spot keeps
-   the whole portal in bounds, the portal instead stands fully inside
-   the room (center inset a full radius) facing the hoard — visible
-   and playable rather than outside the wall. Without any detected
-   geometry the portal keeps its desired spot and faces the hoard. */
+/* Can raiders actually use this portal? The route from the exit
+   landing to the hoard, and the player's line of sight to the dome,
+   must stay inside the outline — a dome tucked in a closet alcove or
+   behind the notch passes the footprint test but is hidden and its
+   raiders walk into the closet wall. */
+function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
+  if (!layout.floorPoly || layout.floorPoly.length < 3) return true;
+  var R = CFG.portalRadius;
+  var ex = px + inx * (R + 0.31), ez = pz + inz * (R + 0.31);
+  var tx = -inz, tz = inx;
+  // sightlines to the dome center AND both diameter endpoints, so a
+  // dome mostly hidden inside a closet alcove does not pass on its
+  // center line alone
+  return segmentInsidePoly(ex, ez, hoard.x, hoard.z, layout.floorPoly, 0.04) &&
+         segmentInsidePoly(playerPos.x, playerPos.z,
+           px + inx * 0.12, pz + inz * 0.12, layout.floorPoly, 0.04) &&
+         segmentInsidePoly(playerPos.x, playerPos.z,
+           px + inx * 0.05 + tx * R * 0.9, pz + inz * 0.05 + tz * R * 0.9,
+           layout.floorPoly, 0.04) &&
+         segmentInsidePoly(playerPos.x, playerPos.z,
+           px + inx * 0.05 - tx * R * 0.9, pz + inz * 0.05 - tz * R * 0.9,
+           layout.floorPoly, 0.04);
+}
+/* Snap a desired portal spot onto the room boundary: the dome's flat
+   face sits just inside that boundary and the dome opens into the
+   room.
+   Non-rectangular-room rules (the closet fix):
+   - When a floor outline is known, candidates come ONLY from outline
+     edges, each with its single true inward normal from the winding.
+     Wall segments are not candidates: closet interior walls, door
+     planes and segments lying outside the outline used to win and put
+     a dome where the player could not see it.
+   - Whole-footprint-in-bounds is a hard test. Route/sightline
+     blockage, a diameter that wraps a corner, furniture in the dome,
+     facing away from the player, and sitting much closer or farther
+     than the desired spot (closet bump / closet alcove) are heavy
+     scoring penalties, so a clean far-wall spot wins over a merely
+     nearer closet wall.
+   - Scoring prefers the far wall over a closer closet bump.
+   If no boundary spot keeps the whole dome in bounds, the portal
+   stands fully inside the room facing the hoard. Without detected
+   geometry it keeps its desired spot. */
 function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   var edges = [];
   var i, w;
-  for (i = 0; i < layout.wallSegments.length; i++) {
-    w = layout.wallSegments[i];
-    edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz });
-  }
-  if (layout.floorPoly && layout.floorPoly.length >= 3) {
+  var hasPoly = layout.floorPoly && layout.floorPoly.length >= 3;
+  if (hasPoly) {
     for (i = 0; i < layout.floorPoly.length; i++) {
       var a = layout.floorPoly[i], b = layout.floorPoly[(i + 1) % layout.floorPoly.length];
-      edges.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z });
+      var n = edgeInwardNormal(a.x, a.z, b.x, b.z, layout.floorPoly);
+      edges.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, inx: n.x, inz: n.z });
+    }
+  } else {
+    for (i = 0; i < layout.wallSegments.length; i++) {
+      w = layout.wallSegments[i];
+      edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, inx: 0, inz: 0 });
     }
   }
   if (!edges.length) {
@@ -3332,54 +3767,83 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     return { pos: desired.clone(), dir: fbDir.normalize() };
   }
   var R = CFG.portalRadius;
-  var best = null, bestScore = 1e9, bestLoose = null, bestLooseScore = 1e9;
+  var desiredPlayerDist = Math.hypot(desired.x - playerPos.x, desired.z - playerPos.z);
+  var best = null, bestScore = 1e9;
   for (var e = 0; e < edges.length; e++) {
     var ed = edges[e];
     var ex = ed.bx - ed.ax, ez = ed.bz - ed.az;
     var len = Math.hypot(ex, ez);
     if (len < 0.05) continue;
-    var tx = ex / len, tz = ez / len;
-    var steps = Math.max(1, Math.round(len / 0.09));
+    var steps = Math.max(1, Math.round(len / 0.07));
     for (var sIdx = 0; sIdx <= steps; sIdx++) {
       var t = sIdx / steps;
       var px = ed.ax + ex * t, pz = ed.az + ez * t;
-      for (var signI = 0; signI < 2; signI++) {
-        var inx = -tz * (signI ? -1 : 1), inz = tx * (signI ? -1 : 1);
+      var endDist = Math.min(t, 1 - t) * len;   // distance to nearest corner
+      var signs = hasPoly ? [1] : [1, -1];
+      for (var signI = 0; signI < signs.length; signI++) {
+        var inx, inz;
+        if (hasPoly) { inx = ed.inx; inz = ed.inz; }
+        else {
+          inx = -(ez / len) * signs[signI]; inz = (ex / len) * signs[signI];
+        }
         if (!portalFootprintClear(px, pz, inx, inz)) continue;
+        var route = portalRouteClear(px, pz, inx, inz, hoard, playerPos);
+        var fullFace = endDist >= R * 0.92;
         var score = Math.hypot(px - desired.x, pz - desired.z);
         var dHoard = Math.hypot(px - hoard.x, pz - hoard.z);
         if (dHoard < 1.15) score += (1.15 - dHoard) * 3;
         var dPlayer = Math.hypot(px - playerPos.x, pz - playerPos.z);
         if (dPlayer < 1.2) score += (1.2 - dPlayer) * 2.5;
+        // prefer the far wall: a closet bump closer to the player than
+        // the desired spot is penalized for the shortfall
+        if (dPlayer < desiredPlayerDist - 0.4) {
+          score += (desiredPlayerDist - 0.4 - dPlayer) * 0.8;
+        }
+        if (dPlayer > desiredPlayerDist + 0.6) {
+          score += (dPlayer - desiredPlayerDist - 0.6) * 1.2;
+        }
+        // dome should face the player/hoard, not sideways along a wall
+        var toPlayerX = (playerPos.x - px) / (dPlayer || 1);
+        var toPlayerZ = (playerPos.z - pz) / (dPlayer || 1);
+        score += (1 - (inx * toPlayerX + inz * toPlayerZ)) * 0.9;
         if (otherPortal) {
           var dOther = Math.hypot(px - otherPortal.x, pz - otherPortal.z);
           if (dOther < 1.4) score += (1.4 - dOther) * 3;
         }
         if (inx * (hoard.x - px) + inz * (hoard.z - pz) < 0) score += 0.9;
-        // dome interior + exit clear of furniture?
+        if (len < R * 2) score += (R * 2 - len) * 0.6;  // short notch wall
         var probes = [
-          [px + inx * 0.20, pz + inz * 0.20],
-          [px + inx * 0.42 - inz * 0.30, pz + inz * 0.42 + inx * 0.30],
-          [px + inx * 0.42 + inz * 0.30, pz + inz * 0.42 - inx * 0.30],
-          [px + inx * (R + 0.34), pz + inz * (R + 0.34)]
+          [px + inx * 0.18, pz + inz * 0.18],
+          [px + inx * 0.38 - inz * 0.27, pz + inz * 0.38 + inx * 0.27],
+          [px + inx * 0.38 + inz * 0.27, pz + inz * 0.38 - inx * 0.27],
+          [px + inx * (R + 0.31), pz + inz * (R + 0.31)]
         ];
         var blocked = 0;
         for (var q = 0; q < probes.length; q++) {
           if (pointInObstacle(probes[q][0], probes[q][1], 0.03)) blocked++;
         }
-        var cand = { pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
-                     dir: new THREE.Vector3(inx, 0, inz) };
-        if (!blocked && score < bestScore) { bestScore = score; best = cand; }
-        var looseScore = score + blocked * 2.5;
-        if (looseScore < bestLooseScore) { bestLooseScore = looseScore; bestLoose = cand; }
+        var effScore = score + blocked * 2.5 +
+          (route ? 0 : 4.0) + (fullFace ? 0 : 0.55);
+        if (effScore < bestScore) {
+          bestScore = effScore;
+          best = {
+            pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
+            dir: new THREE.Vector3(inx, 0, inz)
+          };
+        }
       }
     }
   }
-  if (best || bestLoose) return best || bestLoose;
+  if (best) return best;
   // no boundary spot keeps the whole dome in bounds: stand it fully
-  // inside the room instead of outside the wall
+  // inside the room (guaranteed-inside point) facing the hoard
   var c = desired.clone();
-  clampPointToRoom(c, R + 0.06, 0.25);
+  if (hasPoly) {
+    var insidePt = interiorPointNear(desired.x, desired.z, layout.floorPoly, R * 0.95);
+    c.x = insidePt.x; c.z = insidePt.z;
+  } else {
+    clampPointToRoom(c, R + 0.06, 0.25);
+  }
   var dir = new THREE.Vector3(hoard.x - c.x, 0, hoard.z - c.z);
   if (dir.lengthSq() < 0.0001) dir.set(0, 0, 1);
   c.y = layout.floorY;
@@ -3421,18 +3885,30 @@ function computeRoomLayout(pos, fwd) {
   var right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   var ext = roomExtentAhead(pos, fwd, right);
   var centerDist = clamp(ext.depth * 0.52, 1.05, 2.1);
-  var portalDist = clamp(ext.depth * 0.88, centerDist + 0.55, 3.3);
+  // Desired portal spots sit just off the far boundary (portals across
+  // the room from the player), not mid-room where the nearest boundary
+  // is a side wall or the closet front. Without detected geometry the
+  // old conservative cap stands, since the far wall is unknown.
+  var portalDist = layout.floorPoly
+    ? clamp(ext.depth - 0.18, centerDist + 0.55, 4.8)
+    : clamp(ext.depth * 0.88, centerDist + 0.55, 3.3);
   if (ext.depth < 2.0) {           // small room: portals flank the hoard
     centerDist = clamp(ext.depth * 0.55, 0.85, 1.4);
     portalDist = Math.max(centerDist + 0.25, ext.depth - 0.55);
   }
+  ext = roomExtentAhead(pos, fwd, right, portalDist);
   var hoardDist = clamp(centerDist * 0.55, 0.82, 1.35);
   if (ext.depth < 1.6) hoardDist = clamp(ext.depth * 0.5, 0.65, 0.9);
+  hoardDist = Math.min(hoardDist, Math.max(0.55, ext.depth * 0.62));
   var lateral = clamp(ext.width * 0.34, 0.75, 1.85);
+  // asymmetric: a closet on one side shortens that side's reach, so
+  // that portal's desired spot stays in the room instead of in the closet
+  var latA = Math.min(lateral, Math.max(0.35, (ext.left || lateral) - 0.30));
+  var latB = Math.min(lateral, Math.max(0.35, (ext.right || lateral) - 0.30));
   var centerSpot = pos.clone().addScaledVector(fwd, centerDist);
   var hoard = pos.clone().addScaledVector(fwd, hoardDist);
-  var wantA = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, -lateral);
-  var wantB = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, lateral);
+  var wantA = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, -latA);
+  var wantB = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, latB);
   var table = findHoardTable(pos, centerSpot, hoard);
   var onTable = false;
   if (table) {
@@ -3482,7 +3958,7 @@ function placeXRLayout(force) {
   xrState.fwd = fwd.clone();
   var placed = computeRoomLayout(pos, fwd);
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  hudSprite.position.set(placed.hoard.x, placed.hoard.y + 0.72, placed.hoard.z);
+  positionHudOnWall(pos, fwd);
   xrState.layoutPlaced = true;
   if (room.source === "waiting") {
     room.source = "fallback";
@@ -3504,7 +3980,6 @@ function placeXRLayout(force) {
    just appeared. */
 function maybeReplaceLayout() {
   if (!xrState.layoutPlaced || !xrState.playerPos) return;
-  if (performance.now() - xrState.startedAtMs > 90000) return;
   var invalid = false;
   if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) invalid = true;
   if (layout.hoard.y <= layout.floorY + 0.08 &&
@@ -3514,16 +3989,22 @@ function maybeReplaceLayout() {
     // the whole dome footprint must be inside the boundary (the stored
     // center already sits 0.04m inside the wall line it attached to)
     if (!portalFootprintClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z)) invalid = true;
-    if (pointInObstacle(pp.x + pd.x * 0.30, pp.z + pd.z * 0.30, 0.10)) invalid = true;
+    if (!portalRouteClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
+          layout.hoard, xrState.playerPos)) invalid = true;
+    if (pointInObstacle(pp.x + pd.x * 0.27, pp.z + pd.z * 0.27, 0.09)) invalid = true;
   }
-  if (!invalid && !(G.wave === 1 && activeUnits() < 6)) return;
+  // an invalid layout (portal outside / hidden behind the notch) is
+  // re-placed whenever refined geometry reveals it; merely
+  // opportunistic re-placement stays early-session only
+  var early = performance.now() - xrState.startedAtMs <= 90000;
+  if (!invalid && !(early && G.wave === 1 && activeUnits() < 6)) return;
   var placed = computeRoomLayout(xrState.playerPos, xrState.fwd);
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
     Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
     Math.hypot(placed.pB.x - layout.portals[1].x, placed.pB.z - layout.portals[1].z);
-  if (moved < 0.08) return;   // re-placing the same layout gains nothing
+  if (moved < 0.08 && !invalid) return;   // same layout: nothing gained
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  hudSprite.position.set(placed.hoard.x, placed.hoard.y + 0.72, placed.hoard.z);
+  positionHudOnWall(xrState.playerPos, xrState.fwd);
   // hoard gold follows the pile; loose/stolen gold is untouched
   for (var i = 0; i < gold.length; i++) {
     if (gold[i].state === "hoard") {
@@ -3613,11 +4094,7 @@ function processRoomMapping(frame) {
         debugPlaneGroup.add(rec.overlay);
         // walls + furniture tops occlude raiders behind them
         if (rec.kind === "wall" || rec.kind === "furniture") {
-          var fan = [];
-          for (var f = 1; f < pts.length - 1; f++) {
-            fan.push(pts[0].x, pts[0].y, pts[0].z, pts[f].x, pts[f].y, pts[f].z,
-                     pts[f + 1].x, pts[f + 1].y, pts[f + 1].z);
-          }
+          var fan = polygonTriangles(pts);
           var ogeo = new THREE.BufferGeometry();
           ogeo.setAttribute("position",
             new THREE.BufferAttribute(new Float32Array(fan), 3));
@@ -3737,7 +4214,10 @@ function rebuildRoomModel() {
     var key = rec.label || rec.kind || "other";
     room.planeLabels[key] = (room.planeLabels[key] || 0) + 1;
     if (rec.kind === "floor") {
-      var area = (rec.aabb.maxX - rec.aabb.minX) * (rec.aabb.maxZ - rec.aabb.minZ);
+      // true polygon area, not bounding-box area (which overvalues a
+      // rectangle spanning the closet notch)
+      var recPoly = rec.pts.map(function (pt) { return { x: pt.x, z: pt.z }; });
+      var area = Math.abs(polySignedArea(recPoly));
       if (area > floorArea) { floorArea = area; floorRec = rec; }
     }
   });
@@ -3747,7 +4227,21 @@ function rebuildRoomModel() {
     if (rec.label === "global mesh") globalMesh = rec;
   });
   if (floorRec && floorArea > 0.8) {
-    room.floorPoly = floorRec.pts.map(function (p) { return { x: p.x, z: p.z }; });
+    // clean the outline: drop duplicate consecutive points
+    var rawPoly = floorRec.pts.map(function (p) { return { x: p.x, z: p.z }; });
+    var cleanPoly = [];
+    for (var cpi = 0; cpi < rawPoly.length; cpi++) {
+      var cp2 = rawPoly[cpi];
+      var last = cleanPoly[cleanPoly.length - 1];
+      if (!last || Math.hypot(cp2.x - last.x, cp2.z - last.z) > 0.01) {
+        cleanPoly.push(cp2);
+      }
+    }
+    if (cleanPoly.length > 1) {
+      var first = cleanPoly[0], lastPt = cleanPoly[cleanPoly.length - 1];
+      if (Math.hypot(first.x - lastPt.x, first.z - lastPt.z) <= 0.01) cleanPoly.pop();
+    }
+    room.floorPoly = cleanPoly.length >= 3 ? cleanPoly : rawPoly;
     room.floorY = clamp(floorRec.center.y, -0.35, 0.35);
     room.floorBounds = { minX: floorRec.aabb.minX, maxX: floorRec.aabb.maxX,
                          minZ: floorRec.aabb.minZ, maxZ: floorRec.aabb.maxZ };
@@ -3829,6 +4323,10 @@ function rebuildRoomModel() {
   rebuildDebugStatic();
   if (debugOn) drawDebugPanel();
   maybeReplaceLayout();
+  if (xrState.layoutPlaced && xrState.playerPos && xrState.fwd &&
+      layout.floorPoly && !xrState.hudAnchoredToGeometry) {
+    positionHudOnWall(xrState.playerPos, xrState.fwd);
+  }
 }
 
 /* ---------------- spawn director + wave flow ---------------- */
@@ -3963,7 +4461,7 @@ function applySize() {
   camera.fov = portrait ? 72 : 56;
   camera.position.set(0, portrait ? 2.05 : 1.55, portrait ? 4.35 : 2.75);
   previewDragon.position.x = portrait ? 0.115 : 0.21;
-  previewDragon.scale.setScalar(portrait ? 0.72 : 0.88);
+  previewDragon.scale.setScalar((portrait ? 0.72 : 0.88) * WS);
   camera.updateProjectionMatrix();
 }
 window.addEventListener("resize", applySize);
@@ -4019,8 +4517,13 @@ function animate(nowMs, frame) {
       xrCam.getWorldPosition(cp);
       var waitedMs = performance.now() - xrState.startedAtMs;
       var hasGeometry = xrState.planesSeen > 0 || xrState.meshesSeen > 0;
+      var hasFloor = !!(layout.floorPoly && layout.floorPoly.length >= 3);
       var poseReady = cp.lengthSq() > 0.01 || xrFramesWaited > 90;
-      if (poseReady && hasGeometry && waitedMs > 1200) {
+      // Prefer placing against the real floor outline (which carries
+      // the closet notch) over placing early against partial geometry
+      if (poseReady && hasFloor && waitedMs > 1000) {
+        placeXRLayout(false);
+      } else if (poseReady && hasGeometry && waitedMs > 4000) {
         placeXRLayout(false);
       } else if (poseReady && !hasGeometry && waitedMs > 3500 &&
                  !room.captureRequested && xrState.session &&
@@ -4113,6 +4616,11 @@ window.__dragonRoomDebug = {
   computeRoomLayout: computeRoomLayout, clampPointToRoom: clampPointToRoom,
   collideCircleWithRoom: collideCircleWithRoom, rayHitDistance: rayHitDistance,
   rebuildRoomModel: rebuildRoomModel,
+  pointInPoly: pointInPoly, edgeInwardNormal: edgeInwardNormal,
+  segmentInsidePoly: segmentInsidePoly, reflexWaypoints: reflexWaypoints,
+  portalFootprintClear: portalFootprintClear, portalRouteClear: portalRouteClear,
+  snapPortalToBoundary: snapPortalToBoundary, positionHudOnWall: positionHudOnWall,
+  hudMesh: hudMesh, CFG: CFG, TYPES: TYPES,
   get debugOn() { return debugOn; }
 };
 
