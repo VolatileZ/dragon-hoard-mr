@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.9";
-var BUILD_TIMESTAMP = "2026-12-26 11:37 PM ET";
+var BUILD_VERSION = "v1.10";
+var BUILD_TIMESTAMP = "2026-12-26 11:46 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2934,6 +2934,15 @@ function renderPortalDioramas() {
       dioramaCamera.quaternion.copy(_portalQuat).invert().multiply(_eyeQuat);
       dioramaCamera.updateMatrixWorld();
       dioramaCamera.updateProjectionMatrix();
+      /* fog starts beyond the portal, not at a fixed eye distance:
+         the virtual camera sits at the eye, so fixed fog distances
+         washed raiders just inside the portal toward pale blue
+         (Michael: faded/whitish in the diorama, fine in the dome).
+         Units stage <=0.62m behind the disc: unfogged. Trees at
+         ~1.2m get a slight haze. */
+      var eyeDist = _rel.length();
+      dioramaScene.fog.near = eyeDist + 0.85;
+      dioramaScene.fog.far = eyeDist + 3.1;
       renderer.setRenderTarget(portal.dioramaRT[e]);
       renderer.render(dioramaScene, dioramaCamera);
       _viewProj.copy(dioramaCamera.projectionMatrix)
@@ -4728,6 +4737,10 @@ function portalFootprintClear(px, pz, inx, inz) {
     if (!inside(px + inx * 0.08 + tx * lat, pz + inz * 0.08 + tz * lat, true)) return false;
     if (!inside(px + inx * 0.16 + tx * lat, pz + inz * 0.16 + tz * lat, true)) return false;
   }
+  // actual diameter ends (center is 0.04 inside the line): strict,
+  // so a corner cannot clip the disc edge between strip samples
+  if (!inside(px + inx * 0.04 + tx * R, pz + inz * 0.04 + tz * R, true)) return false;
+  if (!inside(px + inx * 0.04 - tx * R, pz + inz * 0.04 - tz * R, true)) return false;
   // diameter strip along the wall face (the flat semicircle's base)
   for (var dlat = -R; dlat <= R + 0.001; dlat += R / 4) {
     var endPt = Math.abs(Math.abs(dlat) - R) < 0.001;
@@ -4773,6 +4786,18 @@ function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
          segmentInsidePoly(playerPos.x, playerPos.z,
            px + inx * 0.05 - tx * R * 0.9, pz + inz * 0.05 - tz * R * 0.9,
            layout.floorPoly, 0.04);
+}
+/* Does furniture block the player's view of a low target (portal
+   center)? Samples the sightline; an obstacle blocks only if its
+   top rises above the eye-to-target line at that point. */
+function segmentOccludedByFurniture(x0, z0, x1, z1) {
+  var eyeY = layout.floorY + 1.55, tgtY = layout.floorY + 0.12;
+  for (var t = 0.06; t < 0.97; t += 0.03) {
+    var x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
+    var o = pointInObstacle(x, z, 0.0);
+    if (o && o.top > eyeY + (tgtY - eyeY) * t) return true;
+  }
+  return false;
 }
 /* Snap a desired portal spot onto the room boundary: the dome's flat
    face sits just inside that boundary and the dome opens into the
@@ -4874,6 +4899,9 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         // spawn strip, dome body, diameter ends, exit
         var tx2 = -inz, tz2 = inx;
         var probes = [
+          [px + inx * 0.04, pz + inz * 0.04],
+          [px + inx * 0.06 + tx2 * 0.11, pz + inz * 0.06 + tz2 * 0.11],
+          [px + inx * 0.06 - tx2 * 0.11, pz + inz * 0.06 - tz2 * 0.11],
           [px + inx * 0.099, pz + inz * 0.099],
           [px + inx * 0.209 + tx2 * 0.154, pz + inz * 0.209 + tz2 * 0.154],
           [px + inx * 0.209 - tx2 * 0.154, pz + inz * 0.209 - tz2 * 0.154],
@@ -4885,6 +4913,12 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         for (var q = 0; q < probes.length; q++) {
           if (pointInObstacle(probes[q][0], probes[q][1], 0.03)) blocked++;
         }
+        // furniture between the player and the dome center occludes
+        // it even when nothing touches the dome (Michael saw centers
+        // hidden behind objects): count it as blocked so the clear
+        // tier shifts along the wall; fallback scoring unchanged.
+        if (segmentOccludedByFurniture(playerPos.x, playerPos.z,
+              px + inx * 0.10, pz + inz * 0.10)) blocked++;
         var effScore = score + blocked * 2.5 + ed.src +
           (fullFace ? 0 : 0.55);
         var cand = {
@@ -4924,6 +4958,8 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
       if (!portalWallClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
       if (!portalRouteClear(bx2, bz2, ddx, ddz, hoard, playerPos)) continue;
       var sScore = Math.hypot(gx, gz);
+      if (pointInObstacle(cx2, cz2, 0.05)) sScore += 2.5;
+      if (segmentOccludedByFurniture(playerPos.x, playerPos.z, cx2, cz2)) sScore += 2.5;
       if (otherPortal) {
         var dO = Math.hypot(cx2 - otherPortal.x, cz2 - otherPortal.z);
         if (dO < 1.4) sScore += (1.4 - dO) * 3;

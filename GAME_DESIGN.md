@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-26 (v1.9 live, pushed as 2911c6a). This file describes the game as it
+Last updated: 2026-12-26 (v1.10 prepared, awaiting push approval). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -63,7 +63,9 @@ stragglers fleeing so a wave can never soft-lock.
   small, completely still forest diorama (same diorama reused for
   both portals; no per-portal tints — cyan/violet remain debug-only
   labels). Both portal domes/outlines are the same blue, kept light
-  and mostly transparent so the dome doesn't blow out the forest. Rendered in stereo: per portal and per eye from a virtual
+  and mostly transparent so the dome doesn't blow out the forest.
+  Forest fog is measured from the portal, not the eye, so raiders
+  just inside stay unfogged and match their in-room colors. Rendered in stereo: per portal and per eye from a virtual
   camera at that eye's pose, sampled projectively by the disc, so
   parallax and binocular depth are real. Raiders spawn in the
   forest, visible staging through the window, walk out, raid,

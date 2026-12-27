@@ -4,6 +4,18 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.10 — 2026-12-26 11:46 PM ET (prepared, not yet pushed)
+
+- Whitish raiders inside the portal: the disc is opaque (no
+  transparent layer); the wash was forest fog starting 1.6m from
+  the virtual eye camera, i.e. right at the portal. Fog now starts
+  0.85m beyond the disc, so staging raiders keep their colors.
+- Portal placement audit: furniture probes now include the dome
+  center strip; furniture blocking the player's sightline to the
+  center counts as blocked (clear tier shifts along the wall);
+  diameter ends tested strict at their actual position; interior
+  fallback penalizes furniture-blocked/occluded spots.
+
 ## v1.9 — 2026-12-26 11:37 PM ET (2911c6a)
 
 - Both portal domes/outlines now the same blue (cyan/violet remain
