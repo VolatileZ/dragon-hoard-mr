@@ -328,10 +328,16 @@ check("tall furniture not filtered/classified ceiling (v2.10 shelf)", () => {
 check("loading plate + ready state + labels on game toggle (v2.13)", () => {
   assert(html.includes("function updateLoadingPlate"));
   assert(html.includes('G.mode = "ready"'));
-  assert(html.includes("Press trigger to start"));
+  assert(html.includes("Pull the trigger to begin"));
   assert(!html.includes("debugStaticGroup.add(spr)"));
   assert(html.includes("debugGameGroup.add(spr)"));
   assert(html.includes("goldNuggets.visible = false"));
+});
+
+check("ready start does not reset gold; end -> ready (v2.14)", () => {
+  assert(html.includes("function prepareReady()"));
+  assert(html.includes("if (!fromReady)"));
+  assert(html.includes("startGame(true)"));
 });
 
 check("build label is a v<major>.<minor> version", () => {

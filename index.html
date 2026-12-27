@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.13";
-var BUILD_TIMESTAMP = "2026-12-27 11:25 AM ET";
+var BUILD_VERSION = "v2.14";
+var BUILD_TIMESTAMP = "2026-12-27 11:38 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2356,25 +2356,26 @@ var loadingPlateState = "";
 function drawLoadingPlate(state, time) {
   var g = loadingCanvas.getContext("2d");
   g.clearRect(0, 0, 720, 300);
-  g.fillStyle = "rgba(8,26,34,0.88)";
-  g.beginPath(); g.roundRect(6, 6, 708, 288, 28); g.fill();
-  g.strokeStyle = "rgba(94,220,255,0.9)"; g.lineWidth = 4; g.stroke();
-  g.fillStyle = "#e8faff"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillStyle = "rgba(24,12,6,0.88)";
+  g.beginPath(); g.roundRect(10, 10, 700, 280, 30); g.fill();
+  g.strokeStyle = "rgba(255,183,77,0.85)"; g.lineWidth = 4; g.stroke();
+  g.textAlign = "center"; g.textBaseline = "middle";
   if (state === "ready") {
-    g.font = "bold 54px sans-serif";
-    g.fillText("Press trigger to start", 360, 150);
+    g.fillStyle = "#ffd34d"; g.font = "bold 56px Georgia, serif";
+    g.fillText("The hoard awaits", 360, 105);
+    g.fillStyle = "#ffb74d"; g.font = "bold 36px sans-serif";
+    g.fillText("Pull the trigger to begin", 360, 195);
   } else {
-    g.font = "bold 58px sans-serif";
+    g.fillStyle = "#ffd34d"; g.font = "bold 58px Georgia, serif";
     var dots = ".".repeat(1 + Math.floor(time * 2) % 3);
-    g.fillText("Loading" + dots, 360, 105);
-    // spinner arc: proof of life, not frozen
-    g.strokeStyle = "rgba(94,220,255,0.25)"; g.lineWidth = 10;
-    g.beginPath(); g.arc(360, 205, 34, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = "#5edcff";
+    g.fillText("Loading" + dots, 360, 88);
+    g.strokeStyle = "rgba(255,183,77,0.25)"; g.lineWidth = 10;
+    g.beginPath(); g.arc(360, 175, 32, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = "#ffb74d";
     var a0 = time * 4;
-    g.beginPath(); g.arc(360, 205, 34, a0, a0 + Math.PI * 1.2); g.stroke();
-    g.font = "30px sans-serif"; g.fillStyle = "#9fd8e8";
-    g.fillText("reading your room…", 360, 268);
+    g.beginPath(); g.arc(360, 175, 32, a0, a0 + Math.PI * 1.2); g.stroke();
+    g.font = "30px sans-serif"; g.fillStyle = "#f0dfc2";
+    g.fillText("reading your room…", 360, 242);
   }
   loadingTex.needsUpdate = true;
 }
@@ -4007,14 +4008,27 @@ function startWave(wave) {
   AudioSys.wave();
   hudDirty = true; updateHudDom();
 }
-function startGame() {
+function prepareReady() {
+  // Load gold/portals in and wait: player looks around, trigger
+  // begins. Used after placement and after end-game restart.
+  endPanel.visible = false;
+  for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
+  for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
+  for (var f = 0; f < fireballs.length; f++) { fireballs[f].active = false; fireballs[f].mesh.visible = false; }
+  resetGold(); pileCounts[0] = 0; pileCounts[1] = 0; recountGold();
+  goldNuggets.visible = true; goldCoins.visible = true;
+  G.breath = CFG.breathMax;
+  G.mode = "ready";
+}
+function startGame(fromReady) {
   goldNuggets.visible = true; goldCoins.visible = true;
   hideLoadingPlate();
   endPanel.visible = false;
   for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
   for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
   for (var f = 0; f < fireballs.length; f++) { fireballs[f].active = false; fireballs[f].mesh.visible = false; }
-  resetGold(); pileCounts[0] = 0; pileCounts[1] = 0; recountGold();
+  if (!fromReady) { resetGold(); pileCounts[0] = 0; pileCounts[1] = 0; }
+  recountGold();
   G.breath = CFG.breathMax; G.vaporized = 0; G.escaped = 0;
   G.shotsFired = 0; G.fireballsFired = 0; G.startedAt = G.time;
   G.mode = "playing";
@@ -5148,9 +5162,11 @@ for (var ci = 0; ci < 2; ci++) {
         return;
       }
       if (G.inXR && !xrState.layoutPlaced) { placeXRLayout(true); return; }
-      if (G.mode === "menu" || G.mode === "ready") { startGame(); return; }
+      if (G.mode === "ready") { startGame(true); return; }
+      if (G.mode === "menu") { startGame(); return; }
       if (G.mode === "over") {
-        if (G.time - (G.endedAt || 0) > 1.5) startGame();
+        // back to ready prompt: look around, trigger begins
+        if (G.time - (G.endedAt || 0) > 1.5) prepareReady();
         return;
       }
       triggerDown("xr" + idx);
@@ -6272,9 +6288,7 @@ function placeXRLayout(force) {
   rebuildDebugStatic();
   if (debugOn) drawDebugPanel();
   // Gold + portals load in now; game waits for trigger press.
-  resetGold(); recountGold();
-  goldNuggets.visible = true; goldCoins.visible = true;
-  G.mode = "ready";
+  prepareReady();
 }
 /* Geometry can arrive/refine after placement (room capture, late
    planes). Early in the session, re-place if the hoard/portals ended

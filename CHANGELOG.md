@@ -5,6 +5,16 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.14 — 2026-12-27 11:38 AM ET
+
+- Loading/ready plate restyled to match intro/end panels (dark
+  brown, gold border, Georgia title), proper bottom padding.
+- Ready -> trigger start no longer resets gold (pile stays as
+  loaded). End-game trigger returns to the ready prompt (gold/
+  portals reloaded, look around, trigger begins) for consistency.
+- Workflow: build + docs in one push/one approval prompt; verify
+  after (DEVELOPMENT.md).
+
 ## v2.13 — 2026-12-27 11:25 AM ET (ebd2ab7)
 
 - Loading screen: head-locked "Loading…" plate with spinner while
