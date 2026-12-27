@@ -1,7 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.0 on main — the v1.14 milestone
-build, relabeled; no gameplay change). This file describes the game as it
+Last updated: 2026-12-27 (v2.0 live on main, pushed as 29a8c2d —
+the v1.14 milestone build, relabeled; no gameplay change). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
