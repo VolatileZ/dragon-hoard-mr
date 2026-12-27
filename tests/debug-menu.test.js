@@ -87,9 +87,9 @@ check("dbgOpt defaults: dioramas + room geometry on, rest off", () => {
 });
 
 /* ---- static guards on the risky wiring ---- */
-check("squeeze no longer toggles debug; B/Y (buttons[5]) does", () => {
-  assert(!html.includes('addEventListener("squeezestart"'),
-    "squeezestart listener is back");
+check("squeeze charges fireball (v3.6), B/Y (buttons[5]) toggles debug", () => {
+  assert(html.includes('addEventListener("squeezestart"'),
+    "squeezestart charge listener missing");
   assert(html.includes("gp.buttons[5]"), "top-button poll missing");
   assert(html.includes("pollDebugTopButton();"),
     "top-button poll not called from the frame loop");
