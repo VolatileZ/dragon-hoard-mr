@@ -275,6 +275,27 @@ check("portal candidates recorded with outcomes for debug toggle", () => {
   assert(html.includes("debugPortalCandGroup.visible = dbgOpt.portalCandidates"));
 });
 
+check("room model rebuild is trailing-edge, never drops a change", () => {
+  assert(html.includes("room.modelDirty = true;"));
+  assert(html.includes("if (room.modelDirty && now - room.lastRebuildMs > 200)"));
+  assert(!html.includes("if (changed && now - room.lastRebuildMs > 200)"),
+    "old drop-prone throttle is back");
+  assert(html.includes("function flushRoomModel()"));
+  assert(html.includes("flushRoomModel();   // placement reads"));
+});
+
+check("placement waits for record stream to finish, not a fixed delay", () => {
+  assert(html.includes("var streamSettled = !room.modelDirty &&"));
+  assert(html.includes("geomCountStableSinceMs > 300"));
+  assert(html.includes("var settleTimeout = waitedMs > 6000;"));
+});
+
+check("mesh/plane pose drift recomputes baked world geometry", () => {
+  assert(html.includes("meshPoseMoved"));
+  assert(html.includes("rec.poseMatrix = Array.prototype.slice.call(mm);"));
+  assert(html.includes("rec.poseMatrix = Array.prototype.slice.call(pm);"));
+});
+
 check("build label is a v<major>.<minor> version", () => {
   assert(/var BUILD_VERSION = "v\d+\.\d+";/.test(html));
 });

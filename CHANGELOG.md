@@ -5,6 +5,29 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.7 — 2026-12-27 3:23 AM ET (prepared locally, not pushed)
+
+- Startup sequencing refactor (Michael's overnight brief: missing
+  collisions + no yellow collider over some room objects, varying
+  per load; Space Setup data is static, reload to edit).
+  Root cause found: room-model rebuild was throttled with no
+  trailing edge — a furniture record arriving within 200ms of the
+  last rebuild, followed by quiet geometry, was never derived
+  into the obstacle model (black occluder present, collider and
+  collisions missing). Fixes:
+  - Trailing-edge rebuild: record changes set room.modelDirty;
+    rebuild runs <=200ms after the last change, never dropped.
+  - flushRoomModel() before placement: placement never reads a
+    stale floor/wall/obstacle model.
+  - Placement waits for the record stream to finish (model clean
+    + plane/mesh counts stable 300ms, 6s timeout, trigger skips)
+    instead of a fixed quiet delay.
+  - Mesh/plane pose drift (translation or rotation) recomputes
+    baked world AABB/footprint/polygon; previously only overlay
+    matrices were re-glued, leaving colliders at first-sight pose.
+  - Log panel: obstacle derivation audit (records -> candidates,
+    filtered, deduped, accepted, dirty flag).
+
 ## v2.6 — 2026-12-27 2:48 AM ET (e68390d)
 
 - Revert of v2.5: geometry-settle wait removed, back to v2.4

@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.6";
-var BUILD_TIMESTAMP = "2026-12-27 2:48 AM ET";
+var BUILD_VERSION = "v2.7";
+var BUILD_TIMESTAMP = "2026-12-27 3:23 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -671,7 +671,10 @@ var room = {
   planeRecords: new Map(), meshRecords: new Map(),
   planeLabels: {}, meshLabels: {},
   enabledFeatures: [], captureRequested: false,
-  geometryAtMs: 0, lastRebuildMs: 0, note: ""
+  geometryAtMs: 0, lastRebuildMs: 0, note: "",
+  modelDirty: false,        // records changed since last model rebuild
+  lastGeometryChangeMs: 0,  // when records last changed
+  obstacleAudit: null       // last derivation counts (debug log)
 };
 function pointInPoly(x, z, poly) {
   var inside = false;
@@ -1615,6 +1618,14 @@ function debugLines() {
   }
   lines.push("walls: " + layout.wallSegments.length + " segments");
   lines.push("furniture colliders: " + layout.obstacles.length);
+  if (room.obstacleAudit) {
+    var oa = room.obstacleAudit;
+    lines.push("  derivation: " + oa.meshRecords + " meshes/" +
+      oa.planeRecords + " planes -> cand " + oa.meshCand + "m+" +
+      oa.planeCand + "p, filtered " + oa.filtered + ", deduped " +
+      oa.deduped + ", accepted " + oa.accepted +
+      (room.modelDirty ? " (model DIRTY)" : ""));
+  }
   for (var i = 0; i < layout.obstacles.length && i < 8; i++) {
     var o = layout.obstacles[i];
     lines.push("  " + (o.label || "obstacle") + " (" + (o.source || "?") + ") " +
@@ -5163,6 +5174,7 @@ var xrState = {
   supported: false, session: null, layoutPlaced: false,
   planesSeen: 0, meshesSeen: 0, floorFound: false, furnitureFound: 0,
   mappingNote: "", startedAtMs: 0, playerPos: null, fwd: null,
+  lastGeomCount: -1, geomCountStableSinceMs: 0,
   hudWallDist: 0, hudAnchoredToGeometry: false, hudWidth: 0, hudClear: false
 };
 function setXrStatus(msg) { xrStatusEl.textContent = msg; }
@@ -5321,6 +5333,10 @@ function onXRStarted() {
   xrState.planesSeen = 0; xrState.meshesSeen = 0;
   xrState.floorFound = false; xrState.furnitureFound = 0;
   xrState.startedAtMs = performance.now();
+  xrState.lastGeomCount = -1;
+  xrState.geomCountStableSinceMs = xrState.startedAtMs;
+  room.modelDirty = false;
+  room.lastRebuildMs = 0;
   xrState.playerPos = null; xrState.fwd = null;
   xrFramesWaited = 0;
   clearRoomRecords();
@@ -6002,6 +6018,7 @@ function computeRoomLayout(pos, fwd) {
            centerSource: centerInfo.source, player: pos.clone() };
 }
 function placeXRLayout(force) {
+  flushRoomModel();   // placement reads the freshest room model
   var xrCam = renderer.xr.getCamera();
   var pos = new THREE.Vector3(), quat = new THREE.Quaternion();
   xrCam.getWorldPosition(pos);
@@ -6140,10 +6157,15 @@ function processRoomMapping(frame) {
         if (!pose || !plane.polygon || plane.polygon.length < 3) return;
         var label = (plane.semanticLabel || "").toLowerCase();
         var rec = room.planeRecords.get(plane);
+        var pm = pose.transform.matrix;
         var poseMoved = !rec ||
           Math.abs(rec.px - pose.transform.position.x) > 0.01 ||
           Math.abs(rec.py - pose.transform.position.y) > 0.01 ||
-          Math.abs(rec.pz - pose.transform.position.z) > 0.01;
+          Math.abs(rec.pz - pose.transform.position.z) > 0.01 ||
+          !rec.poseMatrix ||
+          Math.abs(rec.poseMatrix[0] - pm[0]) > 0.01 ||
+          Math.abs(rec.poseMatrix[5] - pm[5]) > 0.01 ||
+          Math.abs(rec.poseMatrix[10] - pm[10]) > 0.01;
         if (rec && !poseMoved && rec.lastChanged === plane.lastChangedTime &&
             rec.label === label) return;
         var m = new THREE.Matrix4().fromArray(pose.transform.matrix);
@@ -6172,6 +6194,7 @@ function processRoomMapping(frame) {
         rec.pts = pts; rec.center = center;
         rec.aabb = { minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ };
         rec.px = center.x; rec.py = center.y; rec.pz = center.z;
+        rec.poseMatrix = Array.prototype.slice.call(pm);
         rec.lastChanged = plane.lastChangedTime;
         rec.overlay = debugPolygonOverlay(pts, labelColor(label, orientation));
         debugPlaneGroup.add(rec.overlay);
@@ -6208,7 +6231,16 @@ function processRoomMapping(frame) {
         if (!pose || !mesh.vertices || !mesh.indices) return;
         var label = (mesh.semanticLabel || "").toLowerCase();
         var rec = room.meshRecords.get(mesh);
-        if (rec && rec.lastChanged === mesh.lastChangedTime && rec.label === label) {
+        var mm = pose.transform.matrix;
+        var meshPoseMoved = !rec || !rec.poseMatrix ||
+          Math.abs(rec.poseMatrix[12] - mm[12]) > 0.01 ||
+          Math.abs(rec.poseMatrix[13] - mm[13]) > 0.01 ||
+          Math.abs(rec.poseMatrix[14] - mm[14]) > 0.01 ||
+          Math.abs(rec.poseMatrix[0] - mm[0]) > 0.01 ||
+          Math.abs(rec.poseMatrix[5] - mm[5]) > 0.01 ||
+          Math.abs(rec.poseMatrix[10] - mm[10]) > 0.01;
+        if (rec && rec.lastChanged === mesh.lastChangedTime &&
+            rec.label === label && !meshPoseMoved) {
           // pose can drift without a geometry change: keep overlays glued
           if (rec.occluder) rec.occluder.matrix.fromArray(pose.transform.matrix);
           if (rec.overlay) {
@@ -6217,6 +6249,11 @@ function processRoomMapping(frame) {
           }
           return;
         }
+        // Pose moved (or geometry/label changed): fall through and
+        // recompute the baked world AABB + footprint points. The old
+        // code only re-glued overlay/occluder matrices, leaving the
+        // collider at the first-sight pose — another path to a black
+        // box with no yellow collider over it.
         var verts = mesh.vertices, idx = mesh.indices;
         if (!verts.length || !idx.length || verts.length > 900000) return;
         if (!rec) { rec = {}; room.meshRecords.set(mesh, rec); }
@@ -6241,6 +6278,7 @@ function processRoomMapping(frame) {
           minZ = Math.min(minZ, v.z); maxZ = Math.max(maxZ, v.z);
         }
         rec.label = label;
+        rec.poseMatrix = Array.prototype.slice.call(mm);
         rec.aabb = { minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ };
         rec.isWhiteMesh = isWhiteMesh(label, rec.aabb);
         rec.lastChanged = mesh.lastChangedTime;
@@ -6289,7 +6327,21 @@ function processRoomMapping(frame) {
     room.geometryAtMs = performance.now();
   }
   var now = performance.now();
-  if (changed && now - room.lastRebuildMs > 200) {
+  if (changed) {
+    room.modelDirty = true;
+    room.lastGeometryChangeMs = now;
+  }
+  // Trailing-edge throttle: rebuild at most every 200ms, but NEVER
+  // drop a change that lands inside the window. The old code
+  // rebuilt only if a change arrived >200ms after the last rebuild;
+  // a furniture record arriving inside the window, followed by
+  // quiet geometry, left the obstacle model stale forever — black
+  // occluder present, yellow collider + collisions missing, varying
+  // per load (Michael, v2.6). processRoomMapping runs every XR
+  // frame, so the dirty flag guarantees a rebuild <=200ms after
+  // the last change.
+  if (room.modelDirty && now - room.lastRebuildMs > 200) {
+    room.modelDirty = false;
     room.lastRebuildMs = now;
     rebuildRoomModel();
   }
@@ -6299,6 +6351,14 @@ function processRoomMapping(frame) {
       " walls, " + xrState.furnitureFound + " furniture colliders."
     : "Room geometry didn't report planes/meshes (check Space Setup + " +
       "room permission), so the fallback layout from your starting pose was used.";
+}
+/* Force any pending record changes into the room model NOW.
+   Placement must never read a stale obstacle/floor/wall model. */
+function flushRoomModel() {
+  if (!room.modelDirty) return;
+  room.modelDirty = false;
+  room.lastRebuildMs = performance.now();
+  rebuildRoomModel();
 }
 /* Derive the playable room from plane/mesh records: floor polygon,
    wall segments, furniture colliders (mesh AABBs preferred, plane
@@ -6461,24 +6521,29 @@ function rebuildRoomModel() {
       top: top, bottom: bottom, label: label, source: source, pri: pri };
   }
   var candidates = [];
+  var audit = { meshRecords: room.meshRecords.size,
+    planeRecords: room.planeRecords.size, meshCand: 0, planeCand: 0,
+    filtered: 0, deduped: 0, accepted: 0 };
   room.meshRecords.forEach(function (rec) {
     var l = rec.label;
     if (rec.isWhiteMesh || l === "floor" || l === "ceiling" ||
         l === "wall" || l === "door" || l === "window") return;
     var a = rec.aabb;
     var top = a.maxY - layout.floorY, bottom = Math.max(0, a.minY - layout.floorY);
-    if (top < 0.12 || top > 1.9) return;
+    if (top < 0.12 || top > 1.9) { audit.filtered++; return; }
     var cand = makeObstacle(convexHullXZ(rec.footPts || []),
       top, bottom, l || "furniture", "mesh", 2);
-    if (cand) candidates.push(cand);
+    if (cand) { candidates.push(cand); audit.meshCand++; }
+    else audit.filtered++;
   });
   room.planeRecords.forEach(function (rec) {
     if (rec.kind !== "furniture") return;
     var top = rec.center.y - layout.floorY;
-    if (top < 0.14 || top > 1.6) return;
+    if (top < 0.14 || top > 1.6) { audit.filtered++; return; }
     var pts = rec.pts.map(function (pt) { return { x: pt.x, z: pt.z }; });
     var cand = makeObstacle(pts, top, 0, rec.label || "surface", "plane", 1);
-    if (cand) candidates.push(cand);
+    if (cand) { candidates.push(cand); audit.planeCand++; }
+    else audit.filtered++;
   });
   candidates.sort(function (a, b) { return b.pri - a.pri; });
   var obstacles = [];
@@ -6493,8 +6558,10 @@ function rebuildRoomModel() {
                              Math.abs(polySignedArea(obstaclePoly(o))));
       return minArea > 0 && inter / minArea > 0.85;
     });
-    if (!dup) obstacles.push(c);
+    if (!dup) obstacles.push(c); else audit.deduped++;
   });
+  audit.accepted = obstacles.length;
+  room.obstacleAudit = audit;
   layout.obstacles = obstacles;
   xrState.furnitureFound = obstacles.length;
   room.source = room.planeRecords.size && room.meshRecords.size ? "planes+meshes"
@@ -6709,11 +6776,30 @@ function animate(nowMs, frame) {
       var poseReady = cp.lengthSq() > 0.01 || xrFramesWaited > 90;
       // Prefer placing against the real floor outline AND the wall
       // segments (which trace the closet even when the outline spans
-      // it) over placing early against partial geometry
+      // it) over placing early against partial geometry. Furniture
+      // is critical (colliders, portal probes), and Space Setup data
+      // is static per session, so wait until the record stream has
+      // actually finished: model rebuilt from the latest records
+      // (!modelDirty) and plane+mesh counts unchanged for 300ms.
+      // That is waiting for data, not an artificial delay: a room
+      // that reports everything at once places ~1.3s in. 6s timeout
+      // so a never-settling stream cannot stall the game; trigger
+      // skips the wait. (v2.5's 1s-quiet wait failed because the
+      // real bug was the dropped rebuild, fixed in v2.7.)
+      var geomCount = xrState.planesSeen + xrState.meshesSeen;
+      if (geomCount !== xrState.lastGeomCount) {
+        xrState.lastGeomCount = geomCount;
+        xrState.geomCountStableSinceMs = performance.now();
+      }
+      var streamSettled = !room.modelDirty &&
+        performance.now() - xrState.geomCountStableSinceMs > 300;
+      var settleTimeout = waitedMs > 6000;
       if (poseReady && hasFloor && waitedMs > 1000 &&
+          (streamSettled || settleTimeout) &&
           (layout.wallSegments.length > 0 || waitedMs > 3000)) {
         placeXRLayout(false);
-      } else if (poseReady && hasGeometry && waitedMs > 4000) {
+      } else if (poseReady && hasGeometry && waitedMs > 4000 &&
+                 (streamSettled || settleTimeout)) {
         placeXRLayout(false);
       } else if (poseReady && !hasGeometry && waitedMs > 3500 &&
                  !room.captureRequested && xrState.session &&
