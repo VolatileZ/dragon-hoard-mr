@@ -1,8 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.1 live on main, pushed as 8b3db84:
-debug tooling — B/Y toggle, toggle menu, diorama on/off,
-frame-metrics placeholder). This file describes the game as it
+Last updated: 2026-12-27 (v2.2: menu hover ring + 20% larger
+menu/version/metrics plates; white-mesh classification fix). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -194,13 +193,26 @@ coordinates normally don't overlap the active room).
   - **Debug** — what debug mode displays, hidden with it:
     *Log panel* (diagnostics panel, default off), *Game objects*
     (portal/hoard/room-center/center→player/player markers,
-    default off), *White mesh* (global-mesh overlay, default off),
-    *Room geometry* (floor/walls/doors/objects overlays, default
-    on), *Frame metrics* (default off; placeholder window with ten
-    green/orange/red lines, not measuring anything yet — it sits
-    under the log panel when the log is shown, in its spot when
-    not; real implementation is a plan in IDEAS_TODO.md).
+    default off), *White mesh* (global-mesh overlay, drawn white,
+    default off), *Room geometry* (floor/walls/doors/objects
+    overlays, default on), *Frame metrics* (default off;
+    placeholder window with ten green/orange/red lines, not
+    measuring anything yet — it sits under the log panel when the
+    log is shown, in its spot when not; real implementation is a
+    plan in IDEAS_TODO.md).
   Entering debug therefore shows room geometry + menu only.
+  A white hover ring marks where the controller ray intersects
+  the menu and the hovered row highlights (v2.2; aiming blind was
+  too hard). Menu, build-label and metrics plates are 20% larger
+  than v2.1, text included.
+- White-mesh identification does not trust the semantic label
+  alone (v2.2 fix: on Michael's Quest the label is not exactly
+  "global mesh", so v2.1 routed its overlay into the object-mesh
+  group and the Room geometry toggle controlled it). A mesh is
+  the white mesh if its normalized label contains "global", or
+  it is unlabeled/other and its AABB spans the room (≥2.2m wide,
+  ≥2.2m deep, ≥1.6m tall). The log panel names the identified
+  white mesh (label + size) for ground truth.
 
 ## Delivery
 
@@ -217,7 +229,7 @@ coordinates normally don't overlap the active room).
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback. Currently v2.1 (v2.0 = the stable milestone
+  headset feedback. Currently v2.2 (v2.0 = the stable milestone
   reference point, 29a8c2d; a major bump resets the minor version
   to 0 — see DEVELOPMENT.md).
 - `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,

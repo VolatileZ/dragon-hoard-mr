@@ -32,7 +32,7 @@
     font-size:12px; color:#e8d5b5; font-variant-numeric:tabular-nums; }
   #buildInfo { position:fixed; z-index:60; left:12px; pointer-events:none;
     top:calc(max(env(safe-area-inset-top,0px),10px) + 46px);
-    font-size:12px; color:#e8d5b5; font-variant-numeric:tabular-nums; }
+    font-size:14.4px; color:#e8d5b5; font-variant-numeric:tabular-nums; }
   #banner { position:fixed; left:50%; top:16%; transform:translate(-50%,-50%); z-index:6; pointer-events:none;
     font-family: Georgia, "Times New Roman", serif; font-size:clamp(26px,6vw,52px); font-weight:700;
     color:#ffe082; text-shadow:0 2px 18px rgba(255,110,0,.65), 0 1px 2px #000; opacity:0; transition:opacity .35s;
@@ -97,18 +97,18 @@
      In XR a head-locked canvas twin sits under the FPS plate. */
   #debugMenu { position:fixed; z-index:60; right:12px; display:none;
     top:calc(max(env(safe-area-inset-top,0px),10px) + 46px);
-    width:min(248px,calc(100vw - 24px));
+    width:min(298px,calc(100vw - 24px));
     background:rgba(6,20,28,.90); border:1px solid rgba(94,220,255,.5);
     border-radius:10px; padding:8px 10px 10px; color:#d8f4ff; }
-  #debugMenu .dbgSection { font-size:11px; font-weight:700; letter-spacing:.14em;
+  #debugMenu .dbgSection { font-size:13.2px; font-weight:700; letter-spacing:.14em;
     text-transform:uppercase; color:#8fd8f2; margin:8px 2px 4px; }
   #debugMenu .dbgSection:first-child { margin-top:2px; }
   #debugMenu button.dbgRow { display:flex; align-items:center; justify-content:space-between;
-    width:100%; min-height:36px; padding:6px 8px; margin:2px 0; font-size:13px;
+    width:100%; min-height:43px; padding:7px 10px; margin:2px 0; font-size:15.6px;
     font-weight:600; text-align:left; color:#e8faff;
     background:rgba(94,220,255,.08); border:1px solid rgba(94,220,255,.25);
     border-radius:8px; }
-  #debugMenu button.dbgRow .dbgState { font-size:11px; font-weight:800;
+  #debugMenu button.dbgRow .dbgState { font-size:13.2px; font-weight:800;
     letter-spacing:.08em; padding:2px 8px; border-radius:999px;
     background:rgba(255,255,255,.14); color:#b8c8d0; }
   #debugMenu button.dbgRow[aria-pressed="true"] .dbgState {
@@ -117,10 +117,10 @@
      shown, in the log panel's spot when it is not (JS sets top). */
   #frameMetrics { position:fixed; z-index:59; left:12px; display:none;
     top:calc(max(env(safe-area-inset-top,0px),10px) + 92px);
-    width:min(430px,calc(100vw - 24px));
+    width:min(516px,calc(100vw - 24px));
     background:rgba(6,20,28,.88); border:1px solid rgba(94,220,255,.5);
-    border-radius:10px; padding:10px 13px;
-    font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px;
+    border-radius:10px; padding:12px 16px;
+    font-family:ui-monospace,Menlo,Consolas,monospace; font-size:14.4px;
     line-height:1.55; color:#d8f4ff; pointer-events:none; }
   #frameMetrics .fmTitle { font-weight:700; color:#8fd8f2; }
   #frameMetrics .fmGreen { color:#3dff7a; }
@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.1";
-var BUILD_TIMESTAMP = "2026-12-27 1:02 AM ET";
+var BUILD_VERSION = "v2.2";
+var BUILD_TIMESTAMP = "2026-12-27 1:43 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1090,12 +1090,45 @@ var debugGameGroup = new THREE.Group(); debugGroup.add(debugGameGroup);
 var debugPlaneGroup = new THREE.Group(); debugGroup.add(debugPlaneGroup);
 var debugObjectMeshGroup = new THREE.Group(); debugGroup.add(debugObjectMeshGroup);
 var debugWhiteMeshGroup = new THREE.Group(); debugGroup.add(debugWhiteMeshGroup);
+/* Is this mesh the global ("white") room mesh? Do NOT rely on the
+   semantic label alone: v2.1 routed overlays by label === "global
+   mesh", and on Michael's Quest the white mesh was controlled by
+   the Room geometry toggle while White mesh did nothing — i.e. the
+   label Quest reports is not that exact string, so the overlay
+   landed in the object-mesh group. Classify by normalized label,
+   and fall back to shape: an unlabeled/other mesh whose AABB spans
+   the room (wide, deep AND tall — no couch/table/wardrobe does
+   all three) is the white mesh. */
+/* WHITE_MESH_CLASSIFY_START (pure; unit-tested offline) */
+function isWhiteMesh(label, aabb) {
+  var l = (label || "").toLowerCase().replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ").trim();
+  if (l.indexOf("global") >= 0) return true;
+  if (l !== "" && l !== "other" && l !== "mesh" && l !== "unknown") {
+    return false;   // a labeled object (table, couch, ...) is not it
+  }
+  if (!aabb) return false;
+  var w = aabb.maxX - aabb.minX, d = aabb.maxZ - aabb.minZ,
+      h = aabb.maxY - aabb.minY;
+  return w >= 2.2 && d >= 2.2 && h >= 1.6;
+}
+/* WHITE_MESH_CLASSIFY_END */
 function applyDebugGroupVisibility() {
   debugStaticGroup.visible = dbgOpt.roomGeometry;
   debugPlaneGroup.visible = dbgOpt.roomGeometry;
   debugObjectMeshGroup.visible = dbgOpt.roomGeometry;
   debugWhiteMeshGroup.visible = dbgOpt.whiteMesh;
   debugGameGroup.visible = dbgOpt.gameObjects;
+  // Re-home mesh overlays by classification, in case a record was
+  // grouped before its label/AABB settled.
+  if (typeof room !== "undefined") {
+    room.meshRecords.forEach(function (rec) {
+      if (!rec.overlay) return;
+      var target = rec.isWhiteMesh ? debugWhiteMeshGroup
+                                   : debugObjectMeshGroup;
+      if (rec.overlay.parent !== target) target.add(rec.overlay);
+    });
+  }
 }
 applyDebugGroupVisibility();
 function labelColor(label, orientation) {
@@ -1106,7 +1139,7 @@ function labelColor(label, orientation) {
   if (l === "door" || l === "window") return 0xffe14d;
   if (l === "table" || l === "desk") return 0x2ed3ff;
   if (l === "couch" || l === "sofa" || l === "chair" || l === "bed") return 0xff4dd2;
-  if (l === "global mesh") return 0x4d9aff;
+  if (l.indexOf("global") >= 0) return 0xf2f5f7;   // white mesh, drawn white
   if (orientation === "vertical") return 0xffb02e;
   if (orientation === "horizontal") return 0x2effc8;
   return 0xb8c2cc;
@@ -1378,6 +1411,16 @@ function debugLines() {
       ? room.enabledFeatures.join(", ") : "(not reported)"));
     lines.push("planes: " + room.planeRecords.size + " [" + labelSummary(room.planeLabels) + "]");
     lines.push("meshes: " + room.meshRecords.size + " [" + labelSummary(room.meshLabels) + "]");
+    var whiteRec = null;
+    room.meshRecords.forEach(function (rec) {
+      if (rec.isWhiteMesh) whiteRec = rec;
+    });
+    lines.push(whiteRec
+      ? "white mesh: label \"" + (whiteRec.label || "(none)") + "\" " +
+        fmtM(whiteRec.aabb.maxX - whiteRec.aabb.minX) + "×" +
+        fmtM(whiteRec.aabb.maxZ - whiteRec.aabb.minZ) + "×" +
+        fmtM(whiteRec.aabb.maxY - whiteRec.aabb.minY) + "m"
+      : "white mesh: none identified");
     if (room.captureRequested) lines.push("room capture: requested (Space Setup)");
   }
   if (room.floorBounds) {
@@ -1452,7 +1495,7 @@ function debugLines() {
   lines.push("orange=wall cyan=center/table");
   lines.push("white sphere=expected hoard, white line=center->player");
   lines.push("magenta=couch/chair yellow=door/window");
-  lines.push("blue=white(global) mesh red/yellow=collider box");
+  lines.push("white wire=white(global) mesh red/yellow=collider");
   if (typeof G !== "undefined" && G.inXR) {
     lines.push("toggle: point at button + trigger, or B/Y");
   }
@@ -1555,10 +1598,10 @@ var debugMenuBtns = {};
   }
 })();
 var debugMenuCanvas = document.createElement("canvas");
-debugMenuCanvas.width = DEBUG_MENU_W; debugMenuCanvas.height = DEBUG_MENU_H;
+debugMenuCanvas.width = DEBUG_MENU_W * 1.2; debugMenuCanvas.height = DEBUG_MENU_H * 1.2;
 var debugMenuTex = new THREE.CanvasTexture(debugMenuCanvas);
 debugMenuTex.colorSpace = THREE.SRGBColorSpace;
-var DEBUG_MENU_PLANE_W = 0.34;
+var DEBUG_MENU_PLANE_W = 0.408;   // +20% (Michael, v2.2)
 var DEBUG_MENU_PLANE_H = DEBUG_MENU_PLANE_W * DEBUG_MENU_H / DEBUG_MENU_W;
 var debugMenuMesh = new THREE.Mesh(
   new THREE.PlaneGeometry(DEBUG_MENU_PLANE_W, DEBUG_MENU_PLANE_H),
@@ -1567,6 +1610,25 @@ var debugMenuMesh = new THREE.Mesh(
 debugMenuMesh.renderOrder = 40; debugMenuMesh.visible = false;
 debugMenuMesh.frustumCulled = false;
 scene.add(debugMenuMesh);
+/* Hover feedback (v2.2): a small white ring where the controller
+   ray intersects the menu, plus the hovered row highlighted, so it
+   is obvious which toggle a trigger pull would flip. Aiming at
+   rows blind was too hard (Michael). */
+var debugMenuHoverKey = null;
+var debugMenuHoverMesh = new THREE.Group();
+var hoverRing = new THREE.Mesh(new THREE.RingGeometry(0.010, 0.0145, 32),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true,
+    opacity: 0.95, depthTest: false, depthWrite: false,
+    side: THREE.DoubleSide }));
+var hoverDot = new THREE.Mesh(new THREE.CircleGeometry(0.0035, 16),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true,
+    opacity: 0.95, depthTest: false, depthWrite: false,
+    side: THREE.DoubleSide }));
+debugMenuHoverMesh.add(hoverRing); debugMenuHoverMesh.add(hoverDot);
+debugMenuHoverMesh.renderOrder = 41; debugMenuHoverMesh.visible = false;
+debugMenuHoverMesh.frustumCulled = false;
+hoverRing.frustumCulled = false; hoverDot.frustumCulled = false;
+scene.add(debugMenuHoverMesh);
 function drawDebugMenu() {
   for (var i = 0; i < DEBUG_TOGGLES.length; i++) {
     var t = DEBUG_TOGGLES[i], ref = debugMenuBtns[t.key];
@@ -1576,7 +1638,9 @@ function drawDebugMenu() {
     }
   }
   var g = debugMenuCanvas.getContext("2d");
-  g.clearRect(0, 0, DEBUG_MENU_W, DEBUG_MENU_H);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, debugMenuCanvas.width, debugMenuCanvas.height);
+  g.setTransform(1.2, 0, 0, 1.2, 0, 0);   // logical coords, 1.2x pixels
   g.fillStyle = "rgba(6,20,28,0.92)";
   g.beginPath(); g.roundRect(4, 4, DEBUG_MENU_W - 8, DEBUG_MENU_H - 8, 22);
   g.fill();
@@ -1592,12 +1656,16 @@ function drawDebugMenu() {
       y += DEBUG_MENU_SECTION_H;
     } else {
       var on = !!dbgOpt[item.key];
-      g.fillStyle = "rgba(94,220,255,0.10)";
+      var hovered = item.key === debugMenuHoverKey;
+      g.fillStyle = hovered ? "rgba(255,255,255,0.30)"
+                            : "rgba(94,220,255,0.10)";
       g.beginPath();
       g.roundRect(DEBUG_MENU_PAD + 4, y + 5,
         DEBUG_MENU_W - DEBUG_MENU_PAD * 2 - 8, DEBUG_MENU_ROW_H - 10, 14);
       g.fill();
-      g.strokeStyle = "rgba(94,220,255,0.35)"; g.lineWidth = 2; g.stroke();
+      g.strokeStyle = hovered ? "rgba(255,255,255,0.95)"
+                              : "rgba(94,220,255,0.35)";
+      g.lineWidth = hovered ? 4 : 2; g.stroke();
       g.fillStyle = "#e8faff"; g.font = "600 30px sans-serif";
       g.textAlign = "left"; g.textBaseline = "middle";
       g.fillText(item.label, DEBUG_MENU_PAD + 22, y + DEBUG_MENU_ROW_H / 2 + 1);
@@ -1647,10 +1715,10 @@ var FRAME_METRIC_PLACEHOLDERS = [
   }
 })();
 var frameMetricsCanvas = document.createElement("canvas");
-frameMetricsCanvas.width = 760; frameMetricsCanvas.height = 380;
+frameMetricsCanvas.width = 912; frameMetricsCanvas.height = 456;
 var frameMetricsTex = new THREE.CanvasTexture(frameMetricsCanvas);
 frameMetricsTex.colorSpace = THREE.SRGBColorSpace;
-var frameMetricsMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.34),
+var frameMetricsMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.816, 0.408),
   new THREE.MeshBasicMaterial({ map: frameMetricsTex, transparent: true,
     depthTest: false, depthWrite: false }));
 frameMetricsMesh.renderOrder = 40; frameMetricsMesh.visible = false;
@@ -1658,6 +1726,7 @@ frameMetricsMesh.frustumCulled = false;
 scene.add(frameMetricsMesh);
 (function drawFrameMetrics() {
   var g = frameMetricsCanvas.getContext("2d");
+  g.setTransform(1.2, 0, 0, 1.2, 0, 0);   // logical coords, 1.2x pixels
   g.clearRect(0, 0, 760, 380);
   g.fillStyle = "rgba(6,20,28,0.90)";
   g.beginPath(); g.roundRect(4, 4, 752, 372, 22); g.fill();
@@ -1743,10 +1812,10 @@ debugBtnEl.addEventListener("click", function () { toggleDebug(); });
    (DOM is not visible there). Visible in menu and gameplay alike. */
 document.getElementById("buildInfo").textContent = BUILD_LABEL;
 var buildCanvas = document.createElement("canvas");
-buildCanvas.width = 640; buildCanvas.height = 92;
+buildCanvas.width = 768; buildCanvas.height = 110;
 var buildTex = new THREE.CanvasTexture(buildCanvas);
 buildTex.colorSpace = THREE.SRGBColorSpace;
-var buildMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.060),
+var buildMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.504, 0.072),
   new THREE.MeshBasicMaterial({ map: buildTex, transparent: true,
     depthTest: false, depthWrite: false }));
 buildMesh.renderOrder = 40; buildMesh.visible = false; buildMesh.frustumCulled = false;
@@ -1760,18 +1829,18 @@ var fpsMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.060),
     depthTest: false, depthWrite: false }));
 fpsMesh.renderOrder = 40; fpsMesh.visible = false; fpsMesh.frustumCulled = false;
 scene.add(fpsMesh);
-function drawCornerPlate(canvas, tex, text) {
+function drawCornerPlate(canvas, tex, text, fontPx) {
   var g = canvas.getContext("2d");
   g.clearRect(0, 0, canvas.width, canvas.height);
   g.fillStyle = "rgba(24,12,6,0.72)";
   g.beginPath(); g.roundRect(4, 4, canvas.width - 8, canvas.height - 8, 18); g.fill();
   g.strokeStyle = "rgba(255,183,77,0.45)"; g.lineWidth = 3; g.stroke();
-  g.fillStyle = "#e8d5b5"; g.font = "bold 40px sans-serif";
+  g.fillStyle = "#e8d5b5"; g.font = "bold " + (fontPx || 40) + "px sans-serif";
   g.textAlign = "center"; g.textBaseline = "middle";
   g.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
   tex.needsUpdate = true;
 }
-drawCornerPlate(buildCanvas, buildTex, BUILD_LABEL);
+drawCornerPlate(buildCanvas, buildTex, BUILD_LABEL, 48);   // +20% text (v2.2)
 var fpsShown = -1;
 function setFpsDisplay(fps) {
   if (fps === fpsShown) return;
@@ -1836,7 +1905,7 @@ function positionDebugSprites() {
   debugMenuMesh.quaternion.copy(_dbgCamQuat);
   // frame metrics: under the log panel when it is shown (log plate is
   // 0.50 tall centered at y=-0.08), else top-aligned in its spot
-  _dbgOff.set(-0.35, dbgOpt.log ? -0.52 : 0.00, -1.30)
+  _dbgOff.set(-0.35, dbgOpt.log ? -0.554 : -0.034, -1.30)
     .applyQuaternion(_dbgCamQuat);
   frameMetricsMesh.position.copy(_dbgCamPos).add(_dbgOff);
   frameMetricsMesh.quaternion.copy(_dbgCamQuat);
@@ -4729,6 +4798,51 @@ function pollDebugTopButton() {
     hapticPulse("xr" + fireFrom, 0.5, 35);
   }
 }
+/* Menu hover ring: cast each controller's aim ray (same origin/dir
+   updateAim uses) at the menu plate; show the white ring at the
+   intersection and highlight the row under it. Redraws the menu
+   canvas only when the hovered row changes. */
+var _hoverOrigin = new THREE.Vector3(), _hoverDir = new THREE.Vector3();
+var _hoverQuat = new THREE.Quaternion();
+var _hoverRight = new THREE.Vector3(), _hoverUp = new THREE.Vector3(),
+    _hoverNormal = new THREE.Vector3();
+function setDebugMenuHover(key) {
+  if (key === debugMenuHoverKey) return;
+  debugMenuHoverKey = key;
+  drawDebugMenu();
+}
+function updateDebugMenuHover() {
+  if (!G.inXR || !debugOn || !debugMenuMesh.visible) {
+    debugMenuHoverMesh.visible = false;
+    setDebugMenuHover(null);
+    return;
+  }
+  for (var i = 0; i < xrControllers.length; i++) {
+    var ctrl = xrControllers[i];
+    if (!ctrl.visible) continue;
+    ctrl.updateWorldMatrix(true, false);
+    _hoverOrigin.set(0, 0, -0.171).applyMatrix4(ctrl.matrixWorld);
+    ctrl.getWorldQuaternion(_hoverQuat);
+    _hoverDir.set(0, 0.02, -1).applyQuaternion(_hoverQuat).normalize();
+    var local = debugPlateHit(debugMenuMesh, DEBUG_MENU_PLANE_W / 2,
+      DEBUG_MENU_PLANE_H / 2, _hoverOrigin, _hoverDir);
+    if (!local) continue;
+    _hoverRight.set(1, 0, 0).applyQuaternion(_dbgCamQuat);
+    _hoverUp.set(0, 1, 0).applyQuaternion(_dbgCamQuat);
+    _hoverNormal.set(0, 0, 1).applyQuaternion(_dbgCamQuat);
+    debugMenuHoverMesh.position.copy(debugMenuMesh.position)
+      .addScaledVector(_hoverRight, local.x)
+      .addScaledVector(_hoverUp, local.y)
+      .addScaledVector(_hoverNormal, 0.003);
+    debugMenuHoverMesh.quaternion.copy(_dbgCamQuat);
+    debugMenuHoverMesh.visible = true;
+    var item = debugMenuItemAt(0.5 - local.y / DEBUG_MENU_PLANE_H);
+    setDebugMenuHover(item && item.type === "toggle" ? item.key : null);
+    return;
+  }
+  debugMenuHoverMesh.visible = false;
+  setDebugMenuHover(null);
+}
 function hapticPulse(source, intensity, ms) {
   if (source.indexOf("xr") !== 0) return;
   var ctrl = xrControllers[Number(source.slice(2))];
@@ -5070,6 +5184,7 @@ function onXREnded() {
   debugBtnMesh.visible = false;
   debugPanelMesh.visible = false;
   debugMenuMesh.visible = false;
+  debugMenuHoverMesh.visible = false;
   frameMetricsMesh.visible = false;
   // restore preview layout + simulated room model
   clearRoomRecords();
@@ -5916,34 +6031,8 @@ function processRoomMapping(frame) {
         geo.setAttribute("position",
           new THREE.BufferAttribute(new Float32Array(verts), 3));
         geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
-        // Occlusion: labeled object meshes (table, couch, ...) hide
-        // raiders behind them; the global white mesh does NOT occlude
-        // (Michael, v1.4) — it remains only for debug overlay + AABB.
-        if (label !== "global mesh") {
-          rec.occluder = new THREE.Mesh(geo, occluderMat);
-          rec.occluder.matrixAutoUpdate = false;
-          rec.occluder.matrix.fromArray(pose.transform.matrix);
-          rec.occluder.renderOrder = -1;   // depth first: furniture hides raiders
-          rec.occluder.frustumCulled = false;
-          scene.add(rec.occluder);
-        }
-        // transparent debug twin: fill + wireframe, color by label
-        var col = labelColor(label, null);
-        var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col,
-          transparent: true, opacity: label === "global mesh" ? 0.10 : 0.22,
-          side: THREE.DoubleSide, depthWrite: false }));
-        fill.renderOrder = 20; fill.frustumCulled = false;
-        var wire = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col,
-          transparent: true, opacity: 0.28, wireframe: true, depthWrite: false }));
-        wire.renderOrder = 21; wire.frustumCulled = false;
-        rec.overlay = new THREE.Group();
-        rec.overlay.add(fill); rec.overlay.add(wire);
-        rec.overlay.matrixAutoUpdate = false;
-        rec.overlay.matrix.fromArray(pose.transform.matrix);
-        // white (global) mesh toggles separately from object meshes
-        (label === "global mesh" ? debugWhiteMeshGroup
-                                 : debugObjectMeshGroup).add(rec.overlay);
-        // world AABB (sampled) for collider derivation
+        // world AABB (sampled) first: white-mesh classification and
+        // collider derivation both need it
         var m = new THREE.Matrix4().fromArray(pose.transform.matrix);
         var v = new THREE.Vector3();
         var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
@@ -5956,7 +6045,37 @@ function processRoomMapping(frame) {
         }
         rec.label = label;
         rec.aabb = { minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ };
+        rec.isWhiteMesh = isWhiteMesh(label, rec.aabb);
         rec.lastChanged = mesh.lastChangedTime;
+        // Occlusion: labeled object meshes (table, couch, ...) hide
+        // raiders behind them; the global white mesh does NOT occlude
+        // (Michael, v1.4) — it remains only for debug overlay + AABB.
+        if (!rec.isWhiteMesh) {
+          rec.occluder = new THREE.Mesh(geo, occluderMat);
+          rec.occluder.matrixAutoUpdate = false;
+          rec.occluder.matrix.fromArray(pose.transform.matrix);
+          rec.occluder.renderOrder = -1;   // depth first: furniture hides raiders
+          rec.occluder.frustumCulled = false;
+          scene.add(rec.occluder);
+        }
+        // transparent debug twin: fill + wireframe, color by label;
+        // the white mesh is drawn white so its toggle is unmistakable
+        var col = rec.isWhiteMesh ? 0xf2f5f7 : labelColor(label, null);
+        var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col,
+          transparent: true, opacity: rec.isWhiteMesh ? 0.10 : 0.22,
+          side: THREE.DoubleSide, depthWrite: false }));
+        fill.renderOrder = 20; fill.frustumCulled = false;
+        var wire = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col,
+          transparent: true, opacity: rec.isWhiteMesh ? 0.35 : 0.28,
+          wireframe: true, depthWrite: false }));
+        wire.renderOrder = 21; wire.frustumCulled = false;
+        rec.overlay = new THREE.Group();
+        rec.overlay.add(fill); rec.overlay.add(wire);
+        rec.overlay.matrixAutoUpdate = false;
+        rec.overlay.matrix.fromArray(pose.transform.matrix);
+        // white mesh toggles separately from object meshes
+        (rec.isWhiteMesh ? debugWhiteMeshGroup
+                         : debugObjectMeshGroup).add(rec.overlay);
         changed = true;
       });
       room.meshRecords.forEach(function (rec, mesh) {
@@ -6022,7 +6141,7 @@ function rebuildRoomModel() {
   room.meshRecords.forEach(function (rec) {
     var key = rec.label || "other";
     room.meshLabels[key] = (room.meshLabels[key] || 0) + 1;
-    if (rec.label === "global mesh") globalMesh = rec;
+    if (rec.isWhiteMesh) globalMesh = rec;
   });
   if (floorRec && floorArea > 0.8) {
     // clean the outline: drop duplicate consecutive points
@@ -6125,7 +6244,7 @@ function rebuildRoomModel() {
   var candidates = [];
   room.meshRecords.forEach(function (rec) {
     var l = rec.label;
-    if (l === "global mesh" || l === "floor" || l === "ceiling" ||
+    if (rec.isWhiteMesh || l === "floor" || l === "ceiling" ||
         l === "wall" || l === "door" || l === "window") return;
     var a = rec.aabb, w = a.maxX - a.minX, d = a.maxZ - a.minZ;
     var top = a.maxY - layout.floorY, bottom = Math.max(0, a.minY - layout.floorY);
@@ -6390,6 +6509,7 @@ function animate(nowMs, frame) {
     }
     pollDebugTopButton();
     positionDebugSprites();
+    updateDebugMenuHover();
     if (debugOn) {
       mapTimer += dt;
       if (mapTimer > 0.5) { mapTimer = 0; drawDebugPanel(); }

@@ -118,8 +118,10 @@ check("overlay groups split by toggle", () => {
   }
   assert(!html.includes("debugMeshGroup"),
     "old combined mesh group is back (white/object would toggle together)");
-  assert(html.includes('label === "global mesh" ? debugWhiteMeshGroup'),
+  assert(html.includes("rec.isWhiteMesh ? debugWhiteMeshGroup"),
     "white mesh overlay not routed to its own group");
+  assert(!html.includes('"global mesh"'),
+    "exact-label white-mesh check is back (v2.1 bug: Quest label differs)");
   assert(html.includes("debugWhiteMeshGroup.visible = dbgOpt.whiteMesh"));
   assert(html.includes("debugGameGroup.visible = dbgOpt.gameObjects"));
   assert(html.includes("debugPlaneGroup.visible = dbgOpt.roomGeometry"));
@@ -151,6 +153,55 @@ check("frame metrics is a 10-line, 3-color placeholder (no measuring)", () => {
     [...new Set(rows.map((r) => r[1]))].sort(),
     ["fmGreen", "fmOrange", "fmRed"]);
   assert(html.includes("placeholder — not measuring"));
+});
+
+/* ---- extracted logic: white-mesh classification (v2.2 fix) ---- */
+const classifyBlock = html.split("/* WHITE_MESH_CLASSIFY_START")[1]
+  .replace(/^[\s\S]*?\*\//, "")
+  .split("/* WHITE_MESH_CLASSIFY_END */")[0];
+const cctx = {};
+vm.createContext(cctx);
+vm.runInContext(classifyBlock, cctx);
+const box = (w, d, h) => ({ minX: 0, maxX: w, minZ: 0, maxZ: d,
+                            minY: 0, maxY: h });
+
+check("isWhiteMesh: label variants classify as white mesh", () => {
+  for (const label of ["global mesh", "global_mesh", "Global Mesh",
+                       "global", " global-mesh "]) {
+    assert.strictEqual(cctx.isWhiteMesh(label, box(1, 1, 1)), true, label);
+  }
+});
+
+check("isWhiteMesh: unlabeled room-spanning mesh is the white mesh", () => {
+  for (const label of ["", "other", "mesh", "unknown", null]) {
+    assert.strictEqual(cctx.isWhiteMesh(label, box(4, 3.5, 2.6)), true,
+      String(label));
+  }
+});
+
+check("isWhiteMesh: furniture never classifies as white mesh", () => {
+  // labeled objects, whatever their size
+  assert.strictEqual(cctx.isWhiteMesh("couch", box(4, 3.5, 2.6)), false);
+  assert.strictEqual(cctx.isWhiteMesh("table", box(4, 3.5, 2.6)), false);
+  // unlabeled but not room-spanning in all three dimensions
+  assert.strictEqual(cctx.isWhiteMesh("", box(2.4, 1.0, 0.9)), false, "couch-sized");
+  assert.strictEqual(cctx.isWhiteMesh("other", box(2.4, 0.6, 2.2)), false, "wardrobe");
+  assert.strictEqual(cctx.isWhiteMesh("", box(3, 3, 1.0)), false, "low platform");
+  assert.strictEqual(cctx.isWhiteMesh("", null), false, "no AABB");
+});
+
+check("menu hover ring + row highlight wired", () => {
+  assert(html.includes("debugMenuHoverMesh"), "hover ring missing");
+  assert(html.includes("updateDebugMenuHover();"),
+    "hover update not called from the frame loop");
+  assert(html.includes("item.key === debugMenuHoverKey"),
+    "hovered row highlight missing");
+});
+
+check("menu / version / metrics plates scaled +20%", () => {
+  assert(html.includes("var DEBUG_MENU_PLANE_W = 0.408"));
+  assert(html.includes("PlaneGeometry(0.504, 0.072)"), "build plate");
+  assert(html.includes("PlaneGeometry(0.816, 0.408)"), "metrics plate");
 });
 
 check("build label is a v<major>.<minor> version", () => {

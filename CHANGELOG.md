@@ -5,6 +5,26 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.2 — 2026-12-27 1:43 AM ET
+
+Headset feedback on v2.1 (Y toggles debug; diorama toggle works).
+
+- Menu hover feedback: small white ring where the controller ray
+  intersects the menu, hovered row highlighted — aiming at rows
+  blind was too hard.
+- Menu, build-label (version) plate and frame-metrics window are
+  20% larger, text included (DOM and MR twins; canvas resolution
+  scaled to match).
+- Fixed: White mesh toggle did nothing and Room geometry
+  controlled the white mesh. Cause: overlays were routed by
+  semantic label === "global mesh", which is not the label Quest
+  reports. Classification now uses normalized label ("global"
+  anywhere) or, for unlabeled/other meshes, a room-spanning AABB
+  (≥2.2×2.2×1.6m). Same classification drives the no-occlude rule,
+  collider exclusion and the no-floor fallback. White mesh overlay
+  is drawn white (was blue); the log panel identifies it by label
+  and size for ground truth.
+
 ## v2.1 — 2026-12-27 1:02 AM ET (8b3db84)
 
 Debug tooling refinement; no gameplay changes.
