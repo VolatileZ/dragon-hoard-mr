@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-26 (v1.6 live, pushed as 161433b). This file describes the game as it
+Last updated: 2026-12-26 (v1.7 prepared, awaiting push approval). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -12,7 +12,12 @@ invaders who emerge from two shielded portal domes, steal gold, and carry
 it back to a portal to escape. Invaders never attack the player; the
 pressure is purely theft. Dropped gold stays in play where it fell.
 
-- **Win:** repel all 6 waves with at least one coin kept.
+- **Win:** final wave's queue empty and every raider dead, with at
+  least one coin kept. Raiders recycle through the portals without
+  limit and retain HP, so waves carry over: a wave ends when its
+  spawn queue empties (banner + breath refill), and survivors keep
+  raiding into the next wave. If you don't kill the last raider, it
+  can steal everything.
   **Lose:** all 30 coins carried through the portals.
 - **One trigger:** tap = near-instant flame spurt; hold ~500ms =
   fireball arc preview, release launches an arcing AoE fireball that
@@ -54,6 +59,22 @@ stragglers fleeing so a wave can never soft-lock.
   old best-score placement is only the fallback if every candidate is
   blocked. The dome interior is shielded: raiders inside can't be shot;
   carriers must cross the dome to the wall face to escape.
+- Portal dioramas (v1.7): each portal semicircle is a window into a
+  small, completely still forest diorama (same diorama reused for
+  both portals; no per-portal tints — cyan/violet remain debug-only
+  labels). Rendered in stereo: per portal and per eye from a virtual
+  camera at that eye's pose, sampled projectively by the disc, so
+  parallax and binocular depth are real. Raiders spawn in the
+  forest, visible staging through the window, walk out, raid,
+  return, deposit on that portal's tight gold pile by the portal
+  edge (the gold pieces themselves, growing per coin; no mound or
+  other graphic; piles independent per portal), then head back out
+  — unlimited trips, HP retained, empty-handed fleers recycle too.
+  Crossing slices seamlessly at the portal plane (per-instance clip
+  attributes; no boundary graphics). No shooting into their world:
+  forest-side/crossing raiders are unreachable by flame, blast and
+  fireball. Perf: 640x640 targets, portals behind the head skipped,
+  half-rate dioramas at the lowest quality level.
 - Hoard: 30% of the way from room center toward the player, at least
   2ft from the player, else the room center. If a suitable table/desk
   top is right at that spot the pile goes on it; if blocked, nearest
@@ -146,13 +167,11 @@ coordinates normally don't overlap the active room).
   the Pages source branch himself if a rollback is ever needed.
 - `option1-mesh-steering` — raw-mesh collision/placement/steering.
   Parked: broken in room two at ~10fps.
-- `portal-diorama` — forest portal windows, per-portal gold piles,
-  unit recycling. Parked, retest pending.
+- `portal-diorama` — original mono experiment off v0. Superseded by
+  the v1.7 stereo port on main (branch code was a hint, not merged).
 
 ## Future ideas discussed (not committed)
 
-- Portal dioramas: still forest window in each portal, independent
-  gold piles, returned units deposit and head back out, no shooting in.
 - Mesh as source of truth + steering; verticality later (climbing,
   jumping down, cat tube as terrain).
 - Scorch/ash marks and burning deaths.

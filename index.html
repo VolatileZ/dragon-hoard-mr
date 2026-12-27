@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.6";
-var BUILD_TIMESTAMP = "2026-12-26 10:39 PM ET";
+var BUILD_VERSION = "v1.7";
+var BUILD_TIMESTAMP = "2026-12-26 11:24 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -536,8 +536,8 @@ function makePortal(color) {
     new THREE.SphereGeometry(CFG.portalRadius, 28, 14, 0, Math.PI, 0, Math.PI / 2),
     shieldMat);
   shield.renderOrder = 8; grp.add(shield);
-  // the portal itself: a solid black semicircle on the flat wall face,
-  // so raiders staging inside the dome read against darkness
+  // the portal itself: a semicircle window into the forest diorama
+  // (material replaced by the diorama setup below)
   var disc = new THREE.Mesh(
     new THREE.CircleGeometry(CFG.portalRadius * 0.98, 36, 0, Math.PI),
     new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
@@ -2228,6 +2228,7 @@ for (var ui = 0; ui < MAXU; ui++) {
     hp: 1, maxHp: 1, phase: rand(0, TAU), speedMul: 1, hasteT: 0,
     carry: [], targetGold: -1, exitPortal: 0, spawnPortal: 0,
     exitX: 0, exitZ: 0, stateT: 0, stunT: 0, immuneT: 0,
+    portalId: -1, returnPortal: 0, trips: 0, portalLat: 0,
     castTarget: -1, castT: 0, throwCd: 0, seed: rand(0, 100),
     lean: 0, tumble: 0, tumbleAxis: 0, emerged: false, supportT: 0,
     retargetT: rand(0, 0.4), stuckT: 0, lastX: 0, lastZ: 0
@@ -2454,7 +2455,7 @@ function poseUnit(u, time) {
   u.headY = cy + headY;
   // haste orbiters: bright motes circling tight around the buffed unit
   for (var oi = 0; oi < 3; oi++) {
-    if (u.hasteT > 0) {
+    if (u.hasteT > 0 && u.portalId < 0) {
       var oa = time * 6.5 + u.seed + oi * (TAU / 3);
       var orad = bodyR * 2.0 + h * 0.03;
       setPart(hasteOrbiters, i * 3 + oi,
@@ -2528,6 +2529,414 @@ function poseGold(time) {
   goldCoins.instanceMatrix.needsUpdate = true;
 }
 
+
+/* ================================================================
+   PORTAL DIORAMAS (v1.7)
+   Each portal semicircle is a window into a small, completely
+   still forest diorama (same diorama reused for both portals;
+   gold piles counted per portal). Stereo: the diorama is
+   rendered per portal AND per eye (4 small renders) from a
+   virtual camera at that eye's pose transformed into
+   portal-local space; the disc samples the matching eye's
+   texture projectively, selected in onBeforeRender by camera
+   identity. Head-tracked parallax + binocular depth.
+   Crossing is seamless with no boundary graphics: units and
+   carried gold carry per-instance portal id + clip plane
+   attributes; the main scene draws only the room-side part of
+   a crossing raider, the diorama pass only the forest-side
+   part, so they slice at the portal plane instead of popping.
+   Raiders recycle without limit, retaining HP: deposit on
+   their portal's tight gold pile (gold only, no mound graphic),
+   turn around, head back out. Waves carry over (directorTick).
+   Perf: 640x640 targets, no MSAA, portals behind the head are
+   skipped, quality level 2 renders dioramas every other frame.
+   ================================================================ */
+var pileCounts = [0, 0];
+var PILE_LOCAL = { x: 0.165, z: -0.20 };  // tight pile by portal edge, clear of path
+var unitPortalAttr = new THREE.InstancedBufferAttribute(
+  new Float32Array(MAXU).fill(-1), 1);
+var unitClipAttr = new THREE.InstancedBufferAttribute(
+  new Float32Array(MAXU * 4), 4);
+unitPortalAttr.setUsage(THREE.DynamicDrawUsage);
+unitClipAttr.setUsage(THREE.DynamicDrawUsage);
+for (var _sk in SLOTS) {
+  SLOTS[_sk].geometry.setAttribute("aPortalId", unitPortalAttr);
+  SLOTS[_sk].geometry.setAttribute("aClipPlane", unitClipAttr);
+}
+var goldPortalAttr = new THREE.InstancedBufferAttribute(
+  new Float32Array(CFG.goldCount).fill(-1), 1);
+var goldClipAttr = new THREE.InstancedBufferAttribute(
+  new Float32Array(CFG.goldCount * 4), 4);
+goldPortalAttr.setUsage(THREE.DynamicDrawUsage);
+goldClipAttr.setUsage(THREE.DynamicDrawUsage);
+goldNuggets.geometry.setAttribute("aPortalId", goldPortalAttr);
+goldNuggets.geometry.setAttribute("aClipPlane", goldClipAttr);
+goldCoins.geometry.setAttribute("aPortalId", goldPortalAttr);
+goldCoins.geometry.setAttribute("aClipPlane", goldClipAttr);
+
+/* sign +1: keep room side of the portal plane (main scene).
+   sign -1: keep forest side, only instances of uPortalFilter. */
+function addPortalClip(material, sign, filter) {
+  material.userData.portalClip = { sign: sign, filter: filter, shader: null };
+  material.onBeforeCompile = function (shader) {
+    shader.uniforms.uClipSign = { value: sign };
+    shader.uniforms.uPortalFilter = { value: filter };
+    material.userData.portalClip.shader = shader;
+    shader.vertexShader =
+      "attribute float aPortalId;\nattribute vec4 aClipPlane;\n" +
+      "varying float vPortalId;\nvarying vec4 vClipPlane;\n" +
+      "varying vec3 vPortalWorldPos;\n" + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\n" +
+      "vPortalId = aPortalId;\nvClipPlane = aClipPlane;\n" +
+      "#ifdef USE_INSTANCING\n" +
+      "vPortalWorldPos = (instanceMatrix * vec4(position, 1.0)).xyz;\n" +
+      "#else\nvPortalWorldPos = position;\n#endif\n");
+    shader.fragmentShader =
+      "uniform float uClipSign;\nuniform float uPortalFilter;\n" +
+      "varying float vPortalId;\nvarying vec4 vClipPlane;\n" +
+      "varying vec3 vPortalWorldPos;\n" + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <clipping_planes_fragment>",
+      "#include <clipping_planes_fragment>\n" +
+      "if (uPortalFilter > -1.5 && abs(vPortalId - uPortalFilter) > 0.5) discard;\n" +
+      "if (vPortalId > -0.5) {\n" +
+      "  float portalSd = dot(vClipPlane.xyz, vPortalWorldPos) + vClipPlane.w;\n" +
+      "  if (portalSd * uClipSign < -0.003) discard;\n}\n");
+  };
+  material.customProgramCacheKey = function () { return "portalClip"; };
+  return material;
+}
+for (var _mk in SLOTS) addPortalClip(SLOTS[_mk].material, 1, -2);
+addPortalClip(goldNuggets.material, 1, -2);
+addPortalClip(goldCoins.material, 1, -2);
+
+/* portal-local <-> world helpers. Local frame: origin at portal
+   base center on the floor, +Z into the room, +X to the right as
+   seen from the room, forest at negative Z. */
+function portalRight(pIdx) {
+  var d = layout.portalDirs[pIdx];
+  return { x: d.z, z: -d.x };
+}
+function portalLocalToWorld(pIdx, lx, lz) {
+  var c = layout.portals[pIdx], d = layout.portalDirs[pIdx], r = portalRight(pIdx);
+  return { x: c.x + r.x * lx + d.x * lz, z: c.z + r.z * lx + d.z * lz };
+}
+function portalSignedDist(u, pIdx) {
+  var c = layout.portals[pIdx], d = layout.portalDirs[pIdx];
+  return (u.x - c.x) * d.x + (u.z - c.z) * d.z;
+}
+function syncPortalAttrs() {
+  for (var i = 0; i < units.length; i++) {
+    var u = units[i];
+    var pid = u.active ? u.portalId : -1;
+    unitPortalAttr.array[i] = pid;
+    var o = i * 4;
+    if (pid >= 0) {
+      var c = layout.portals[pid], d = layout.portalDirs[pid];
+      unitClipAttr.array[o] = d.x; unitClipAttr.array[o + 1] = 0;
+      unitClipAttr.array[o + 2] = d.z;
+      unitClipAttr.array[o + 3] = -(d.x * c.x + d.z * c.z);
+    } else {
+      unitClipAttr.array[o] = unitClipAttr.array[o + 1] =
+        unitClipAttr.array[o + 2] = unitClipAttr.array[o + 3] = 0;
+    }
+  }
+  unitPortalAttr.needsUpdate = true;
+  unitClipAttr.needsUpdate = true;
+  for (var j = 0; j < gold.length; j++) {
+    var g = gold[j], gpid = -1;
+    if (g.state === "carried" && g.carrier >= 0 && units[g.carrier].active) {
+      gpid = units[g.carrier].portalId;
+    }
+    goldPortalAttr.array[j] = gpid;
+    var go = j * 4;
+    if (gpid >= 0) {
+      var gc = layout.portals[gpid], gd = layout.portalDirs[gpid];
+      goldClipAttr.array[go] = gd.x; goldClipAttr.array[go + 1] = 0;
+      goldClipAttr.array[go + 2] = gd.z;
+      goldClipAttr.array[go + 3] = -(gd.x * gc.x + gd.z * gc.z);
+    } else {
+      goldClipAttr.array[go] = goldClipAttr.array[go + 1] =
+        goldClipAttr.array[go + 2] = goldClipAttr.array[go + 3] = 0;
+    }
+  }
+  goldPortalAttr.needsUpdate = true;
+  goldClipAttr.needsUpdate = true;
+}
+
+/* ---- the still forest diorama (one scene, rendered per portal/eye) ---- */
+var dioramaScene = new THREE.Scene();
+dioramaScene.background = new THREE.Color(0xa9d2ee);
+dioramaScene.fog = new THREE.Fog(0xa9d2ee, 1.6, 4.5);
+dioramaScene.add(new THREE.HemisphereLight(0xeaf6ff, 0x3d6b35, 1.15));
+var dioramaSun = new THREE.DirectionalLight(0xfff0c8, 1.6);
+dioramaSun.position.set(1.5, 3, 1.2);
+dioramaScene.add(dioramaSun);
+
+(function buildDiorama() {
+  var dummyD = new THREE.Object3D();
+  function inst(geo, mat, mats4) {
+    var m = new THREE.InstancedMesh(geo, mat, mats4.length);
+    for (var i = 0; i < mats4.length; i++) m.setMatrixAt(i, mats4[i]);
+    m.instanceMatrix.needsUpdate = true;
+    m.frustumCulled = false;
+    dioramaScene.add(m);
+    return m;
+  }
+  function mat4(x, y, z, rx, ry, rz, sx, sy, sz) {
+    dummyD.position.set(x, y, z); dummyD.rotation.set(rx, ry, rz);
+    dummyD.scale.set(sx, sy, sz); dummyD.updateMatrix();
+    return dummyD.matrix.clone();
+  }
+  // grass clearing
+  var grass = new THREE.Mesh(new THREE.CircleGeometry(3.2, 28),
+    new THREE.MeshStandardMaterial({ color: 0x4d8f3a, roughness: 1 }));
+  grass.rotation.x = -Math.PI / 2; grass.position.set(0, -0.002, -1.1);
+  dioramaScene.add(grass);
+  // dirt path from the threshold into the trees
+  var pathMats = [];
+  for (var pi = 0; pi < 9; pi++) {
+    var pz = -0.06 - pi * 0.16;
+    pathMats.push(mat4(Math.sin(pi * 1.3) * 0.05, 0.001 + pi * 0.0004, pz,
+      -Math.PI / 2, 0, pi * 0.7, 0.30 - pi * 0.012, 0.19, 1));
+  }
+  inst(new THREE.CircleGeometry(0.5, 14),
+    new THREE.MeshStandardMaterial({ color: 0x8a6b48, roughness: 1 }), pathMats);
+  // trees close in within ~1.2m so the world feels complete through
+  // a 0.27m window; trunks + canopy bottoms occlude the distance
+  var trunkMats = [], canopyMats = [], bushMats = [], rockMats = [], flowerMats = [];
+  var treeSpots = [
+    [-0.42, -0.75], [0.46, -0.85], [-0.75, -1.15], [0.82, -1.25],
+    [-0.30, -1.45], [0.34, -1.60], [-1.15, -1.7], [1.2, -1.8],
+    [-0.65, -2.1], [0.7, -2.25], [0.0, -2.6], [-1.5, -2.5], [1.55, -2.6],
+    [-0.95, -0.55], [1.0, -0.6]
+  ];
+  for (var ti = 0; ti < treeSpots.length; ti++) {
+    var tx = treeSpots[ti][0], tz = treeSpots[ti][1];
+    var th = 1.15 + (ti % 4) * 0.22;
+    trunkMats.push(mat4(tx, th / 2, tz, 0, ti * 1.7, 0, 0.055, th, 0.055));
+    canopyMats.push(mat4(tx, th + 0.22, tz, 0, ti * 2.3, 0, 0.42, 0.34, 0.42));
+    canopyMats.push(mat4(tx + 0.14, th + 0.02, tz + 0.08, 0, ti, 0, 0.28, 0.24, 0.28));
+  }
+  inst(new THREE.CylinderGeometry(0.75, 1.15, 1, 7),
+    new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1, flatShading: true }),
+    trunkMats);
+  inst(new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({ color: 0x2f6b2e, roughness: 1, flatShading: true }),
+    canopyMats);
+  var bushSpots = [[-0.30, -0.42], [0.34, -0.48], [-0.55, -0.9], [0.6, -1.0],
+    [-0.22, -1.1], [0.26, -1.3], [-0.85, -1.45], [0.9, -1.55]];
+  for (var bi = 0; bi < bushSpots.length; bi++) {
+    bushMats.push(mat4(bushSpots[bi][0], 0.07, bushSpots[bi][1], 0, bi * 1.3, 0,
+      0.13, 0.09, 0.13));
+  }
+  inst(new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({ color: 0x3c7d34, roughness: 1, flatShading: true }),
+    bushMats);
+  var rockSpots = [[-0.24, -0.30], [0.28, -0.66], [-0.48, -1.3], [0.52, -1.45]];
+  for (var ri = 0; ri < rockSpots.length; ri++) {
+    rockMats.push(mat4(rockSpots[ri][0], 0.025, rockSpots[ri][1], 0.4, ri * 2.1, 0.2,
+      0.055, 0.04, 0.05));
+  }
+  inst(new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({ color: 0x8d9299, roughness: 0.95, flatShading: true }),
+    rockMats);
+  for (var fi = 0; fi < 26; fi++) {
+    var fa = fi * 2.39996, fr = 0.28 + (fi % 7) * 0.13;
+    flowerMats.push(mat4(Math.cos(fa) * fr, 0.018, -0.55 + Math.sin(fa) * fr * 0.8,
+      0, fi, 0, 0.012, 0.012, 0.012));
+  }
+  inst(new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({ color: 0xf2e6a2, roughness: 0.8, flatShading: true }),
+    flowerMats);
+})();
+
+/* stolen-gold pile: the gold pieces themselves, piled tight by the
+   portal edge (no mound or other graphic). One instanced set,
+   count set per portal at render time. */
+var pileNuggets = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.0306, 0),
+  new THREE.MeshStandardMaterial({ color: 0xffc93c, roughness: 0.25, metalness: 0.9,
+    emissive: 0x7a4d00, emissiveIntensity: 0.7, flatShading: true }), CFG.goldCount);
+var pileCoins = new THREE.InstancedMesh(
+  new THREE.CylinderGeometry(0.036, 0.036, 0.0081, 14),
+  new THREE.MeshStandardMaterial({ color: 0xffd34d, roughness: 0.3, metalness: 0.9,
+    emissive: 0x6b4400, emissiveIntensity: 0.6 }), CFG.goldCount);
+(function posePile() {
+  var d = new THREE.Object3D();
+  for (var i = 0; i < CFG.goldCount; i++) {
+    var layer = i < 12 ? 0 : (i < 21 ? 1 : (i < 27 ? 2 : 3));
+    var inLayer = i - [0, 12, 21, 27][layer];
+    var layerCount = [12, 9, 6, 3][layer];
+    var a = (inLayer / layerCount) * TAU + layer * 0.8;
+    var r = layer === 0 ? 0.052 : (layer === 1 ? 0.040 : (layer === 2 ? 0.026 : 0.010));
+    var x = PILE_LOCAL.x + Math.cos(a) * r;
+    var z = PILE_LOCAL.z + Math.sin(a) * r;
+    var y = 0.030 + layer * 0.026;
+    d.position.set(x, y, z); d.rotation.set(i * 1.7, i * 2.3, 0);
+    d.scale.set(1, 0.82, 1); d.updateMatrix();
+    pileNuggets.setMatrixAt(i, d.matrix);
+    d.position.y = y - 0.0234; d.rotation.set(0.12, i * 1.3, 0.08);
+    d.scale.set(1, 1, 1); d.updateMatrix();
+    pileCoins.setMatrixAt(i, d.matrix);
+  }
+  pileNuggets.instanceMatrix.needsUpdate = true;
+  pileCoins.instanceMatrix.needsUpdate = true;
+  pileNuggets.frustumCulled = false; pileCoins.frustumCulled = false;
+  dioramaScene.add(pileNuggets); dioramaScene.add(pileCoins);
+})();
+
+/* unit + carried-gold clones inside the diorama: shared geometry,
+   instance matrices and colors with the main-scene slots; the
+   group transform (set per portal render) maps room world ->
+   portal local, clipped to the forest side. */
+var dioramaUnitGroup = new THREE.Group();
+dioramaUnitGroup.matrixAutoUpdate = false;
+dioramaScene.add(dioramaUnitGroup);
+var dioramaClipMaterials = [];
+function addDioramaClone(srcMesh) {
+  var mat = srcMesh.material.clone();
+  addPortalClip(mat, -1, 0);
+  dioramaClipMaterials.push(mat);
+  var clone = new THREE.InstancedMesh(srcMesh.geometry, mat, srcMesh.count);
+  clone.instanceMatrix = srcMesh.instanceMatrix;
+  clone.instanceColor = srcMesh.instanceColor;
+  clone.frustumCulled = false;
+  dioramaUnitGroup.add(clone);
+  return clone;
+}
+for (var _ck in SLOTS) addDioramaClone(SLOTS[_ck]);
+addDioramaClone(goldNuggets);
+addDioramaClone(goldCoins);
+
+/* per-portal, per-eye render targets + projective disc material.
+   NOTE: do NOT set rt.texture.colorSpace to SRGB. That makes
+   three allocate an SRGB8_ALPHA8 framebuffer, which is not a
+   color-renderable format in core WebGL2; on drivers without
+   EXT_sRGB_write_control the texture stays black (the branch's
+   black-portal bug). Default RGBA8 is renderable everywhere;
+   the disc shader applies tone mapping + output color space. */
+var dioramaCamera = new THREE.PerspectiveCamera(90, 1, 0.02, 12);
+var _eyePos = new THREE.Vector3(), _eyeQuat = new THREE.Quaternion();
+var _portalQuat = new THREE.Quaternion(), _invPortal = new THREE.Matrix4();
+var _viewProj = new THREE.Matrix4(), _rel = new THREE.Vector3();
+var _headFwd = new THREE.Vector3(), _toPortal = new THREE.Vector3();
+var dioramaFrame = 0;
+portals.forEach(function (portal, idx) {
+  portal.dioramaRT = [0, 1].map(function () {
+    return new THREE.WebGLRenderTarget(640, 640, { samples: 0 });
+  });
+  var uniforms = {
+    mapL: { value: portal.dioramaRT[0].texture },
+    mapR: { value: portal.dioramaRT[1].texture },
+    uVpL: { value: new THREE.Matrix4() },
+    uVpR: { value: new THREE.Matrix4() },
+    uEye: { value: 0 }
+  };
+  var mat = new THREE.ShaderMaterial({
+    uniforms: uniforms,
+    vertexShader:
+      "uniform mat4 uVpL;\nuniform mat4 uVpR;\n" +
+      "varying vec4 vProjL;\nvarying vec4 vProjR;\n" +
+      "void main() {\n" +
+      "  vec4 wp = modelMatrix * vec4(position, 1.0);\n" +
+      "  vProjL = uVpL * wp;\n  vProjR = uVpR * wp;\n" +
+      "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n" +
+      "}",
+    fragmentShader:
+      "uniform sampler2D mapL;\nuniform sampler2D mapR;\nuniform float uEye;\n" +
+      "varying vec4 vProjL;\nvarying vec4 vProjR;\n" +
+      "void main() {\n" +
+      "  vec4 pr = uEye > 0.5 ? vProjR : vProjL;\n" +
+      "  vec2 uv = pr.xy / max(pr.w, 0.0001) * 0.5 + 0.5;\n" +
+      "  vec3 col;\n" +
+      "  if (pr.w <= 0.0 || uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {\n" +
+      "    col = vec3(0.05, 0.12, 0.06);\n" +
+      "  } else {\n" +
+      "    col = (uEye > 0.5 ? texture2D(mapR, uv) : texture2D(mapL, uv)).rgb;\n" +
+      "  }\n" +
+      "  gl_FragColor = vec4(col, 1.0);\n" +
+      "  #include <tonemapping_fragment>\n" +
+      "  #include <colorspace_fragment>\n" +
+      "}",
+    side: THREE.DoubleSide, depthWrite: true, depthTest: true, fog: false
+  });
+  portal.disc.material = mat;
+  portal.disc.frustumCulled = false;
+  portal.discMat = mat;
+  /* stereo eye selection: three renders each XR eye with its own
+     sub-camera; pick the matching texture. Preview = left. */
+  portal.disc.onBeforeRender = function (renderer2, scene2, cam2) {
+    var eye = 0;
+    if (G.inXR) {
+      var cams = renderer.xr.getCamera().cameras;
+      if (cams && cams.length > 1 && cam2 === cams[1]) eye = 1;
+    }
+    mat.uniforms.uEye.value = eye;
+  };
+});
+
+function renderPortalDioramas() {
+  dioramaFrame++;
+  if (qualityLevel >= 2 && (dioramaFrame & 1)) return;  // half-rate under load
+  syncPortalAttrs();
+  var eyes;
+  if (G.inXR) {
+    if (renderer.xr.updateCamera) {
+      try { renderer.xr.updateCamera(camera); } catch (e) { /* last frame pose */ }
+    }
+    var xrCam = renderer.xr.getCamera();
+    eyes = (xrCam.cameras && xrCam.cameras.length > 1)
+      ? [xrCam.cameras[0], xrCam.cameras[1]] : [xrCam, xrCam];
+  } else {
+    eyes = [camera, camera];
+  }
+  camera.updateMatrixWorld();
+  camera.getWorldDirection(_headFwd);
+  var prevTarget = renderer.getRenderTarget();
+  for (var p = 0; p < 2; p++) {
+    var portal = portals[p];
+    // skip portals well behind the head (texture unseen this frame)
+    _toPortal.copy(portal.center).sub(eyes[0].getWorldPosition(_eyePos));
+    if (_toPortal.lengthSq() > 0.04 &&
+        _toPortal.normalize().dot(_headFwd) < -0.25) continue;
+    portal.grp.updateMatrixWorld();
+    _invPortal.copy(portal.grp.matrixWorld).invert();
+    dioramaUnitGroup.matrix.copy(_invPortal);
+    dioramaUnitGroup.matrixWorld.copy(_invPortal);
+    pileNuggets.count = pileCounts[p];
+    pileCoins.count = pileCounts[p];
+    for (var m = 0; m < dioramaClipMaterials.length; m++) {
+      var pc = dioramaClipMaterials[m].userData.portalClip;
+      pc.filter = p;
+      if (pc.shader) pc.shader.uniforms.uPortalFilter.value = p;
+    }
+    portal.grp.getWorldQuaternion(_portalQuat);
+    for (var e = 0; e < 2; e++) {
+      if (e === 1 && eyes[1] === eyes[0]) {
+        // preview / mono fallback: right eye reuses left render
+        portal.discMat.uniforms.uVpR.value.copy(portal.discMat.uniforms.uVpL.value);
+        continue;
+      }
+      eyes[e].getWorldPosition(_eyePos);
+      eyes[e].getWorldQuaternion(_eyeQuat);
+      _rel.copy(_eyePos).applyMatrix4(_invPortal);
+      dioramaCamera.position.copy(_rel);
+      dioramaCamera.quaternion.copy(_portalQuat).invert().multiply(_eyeQuat);
+      dioramaCamera.updateMatrixWorld();
+      dioramaCamera.updateProjectionMatrix();
+      renderer.setRenderTarget(portal.dioramaRT[e]);
+      renderer.render(dioramaScene, dioramaCamera);
+      _viewProj.copy(dioramaCamera.projectionMatrix)
+        .multiply(dioramaCamera.matrixWorldInverse)
+        .multiply(_invPortal);
+      portal.discMat.uniforms[e === 0 ? "uVpL" : "uVpR"].value.copy(_viewProj);
+    }
+  }
+  renderer.setRenderTarget(prevTarget);
+}
+
 /* ---------------- game state ---------------- */
 var G = {
   mode: "menu",            // menu | playing | paused | over
@@ -2569,7 +2978,7 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     var u = units[i];
     if (u.active) continue;
     var T = TYPES[type];
-    u.active = true; u.type = type; u.state = "staging";
+    u.active = true; u.type = type; u.state = "portalIn";
     u.stateT = 0; u.stagingDelay = stagingDelay || 0;
     u.spawnPortal = portalIdx; u.exitPortal = portalIdx;
     u.hp = T.hp; u.carry.length = 0; u.targetGold = -1;
@@ -2588,12 +2997,11 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     u.w = type === "dwarf" ? 1.45 : (type === "knight" ? 1.18 : 1.0);
     var p = layout.portals[portalIdx];
     var dir = layout.portalDirs[portalIdx];
-    // emerge from the semicircular portal on the wall: just inside the
-    // dome, offset along the wall, visible there while staging
-    var lat = rand(-0.075, 0.075);
-    u.x = p.x + dir.x * 0.045 - dir.z * lat;
-    u.z = p.z + dir.z * 0.045 + dir.x * lat;
-    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.050, 0.04);
+    // spawn inside the forest diorama, visible through the portal
+    // window while staging, then walk out through the threshold
+    u.portalId = portalIdx; u.returnPortal = portalIdx; u.trips = 0;
+    u.portalLat = rand(-0.09, 0.09);
+    var spawnPt = portalLocalToWorld(portalIdx, u.portalLat, rand(-0.62, -0.45));
     u.x = spawnPt.x; u.z = spawnPt.z;
     u.y = layout.floorY;
     // exit point: fan out through the dome's floor perimeter, staying
@@ -2618,6 +3026,7 @@ function deactivateUnit(u) {
     gold[u.targetGold].claimedBy = -1;
   }
   u.targetGold = -1; u.active = false; u.state = "idle"; u.carry.length = 0;
+  u.portalId = -1;
   hideUnitParts(u.idx);
 }
 function dropCarriedGold(u, scatter) {
@@ -2717,7 +3126,7 @@ function startGame() {
   for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
   for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
   for (var f = 0; f < fireballs.length; f++) { fireballs[f].active = false; fireballs[f].mesh.visible = false; }
-  resetGold(); recountGold();
+  resetGold(); pileCounts[0] = 0; pileCounts[1] = 0; recountGold();
   G.breath = CFG.breathMax; G.vaporized = 0; G.escaped = 0;
   G.shotsFired = 0; G.fireballsFired = 0; G.startedAt = G.time;
   G.mode = "playing";
@@ -2777,7 +3186,8 @@ function spawnAttract() {
   for (var i = 0; i < types.length; i++) {
     var u = spawnUnit(types[i], i % 2, 0);
     if (!u) continue;
-    u.state = "attract"; u.emerged = true;
+    u.state = "attract"; u.emerged = true; u.portalId = -1;
+    u.x = layout.hoard.x + 0.83; u.z = layout.hoard.z; u.y = layout.floorY;
     u.seed = (i / types.length) * TAU;
     if (i === 0) { // one carries a gold piece overhead for show
       var g = gold[0]; g.state = "carried"; g.carrier = u.idx; u.carry.push(0);
@@ -2807,7 +3217,8 @@ function stunUnit(u, duration, dropGold) {
 }
 /* solid unblocked hit: drop gold, hurt, maybe vaporize */
 function hitUnit(u, dmg, fromX, fromZ) {
-  if (!u.active || u.state === "staging" && pointInShield(u.x, u.y + 0.1, u.z) >= 0) return false;
+  if (!u.active || u.portalId >= 0) return false;  // forest side / crossing: unreachable
+  if (u.state === "staging" && pointInShield(u.x, u.y + 0.1, u.z) >= 0) return false;
   if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) return false;   // portal shield protects
   u.hp -= dmg;
   if (u.hp <= 0) { vaporizeUnit(u); return true; }
@@ -2954,7 +3365,24 @@ function insidePortal(u) {
   }
   return -1;
 }
-function escapeThroughPortal(u) {
+/* Reached the portal face: walk through into the forest, deposit
+   any carried gold on that portal's pile (visible through the
+   window), then turn around and head back out for more. Raiders
+   recycle without limit and retain HP — if you don't kill the
+   last one, it can steal everything. Empty-handed fleers recycle
+   the same way. */
+function beginPortalReturn(u, pIdx) {
+  u.returnPortal = pIdx;
+  u.portalId = pIdx;
+  u.emerged = false;
+  u.state = "portalOut"; u.stateT = 0;
+  u.vy = 0; u.castTarget = -1;
+  if (u.targetGold >= 0 && gold[u.targetGold].claimedBy === u.idx) {
+    gold[u.targetGold].claimedBy = -1; u.targetGold = -1;
+  }
+  portals[pIdx].pulse = 1;
+}
+function depositCarriedGold(u) {
   var stole = u.carry.length;
   for (var i = 0; i < u.carry.length; i++) {
     var g = gold[u.carry[i]];
@@ -2962,13 +3390,43 @@ function escapeThroughPortal(u) {
   }
   u.carry.length = 0;
   if (stole > 0) {
+    pileCounts[u.returnPortal] += stole;
     G.escaped += stole;
     AudioSys.escape();
-    burst(u.x, u.y + u.h, u.z, 14, 0.6, 0.6, [0xffd34d, 0xfff3b0], 0.6, 0.4);
     recountGold();
     if (G.goldStolen >= CFG.goldCount && G.mode === "playing") { endGame(false); }
   }
-  deactivateUnit(u);
+  return stole;
+}
+function escapeThroughPortal(u) {
+  var pIdx = insidePortal(u);
+  beginPortalReturn(u, pIdx >= 0 ? pIdx : u.exitPortal);
+}
+/* direct steering for portal states: no room collision/pathfinding
+   on the forest side of the wall */
+function portalSteer(u, tx, tz, speed, dt) {
+  var dx = tx - u.x, dz = tz - u.z;
+  var d = Math.hypot(dx, dz);
+  if (d < 0.001) { u.vx = 0; u.vz = 0; return 0; }
+  var dvx = (dx / d) * speed, dvz = (dz / d) * speed;
+  var accel = 5.85;
+  u.vx += clamp(dvx - u.vx, -accel * dt, accel * dt);
+  u.vz += clamp(dvz - u.vz, -accel * dt, accel * dt);
+  u.x += u.vx * dt; u.z += u.vz * dt;
+  u.y = layout.floorY; u.vy = 0;
+  if (u.vx * u.vx + u.vz * u.vz > 0.004) {
+    u.yaw = angLerp(u.yaw, Math.atan2(u.vx, u.vz), clamp(dt * 9, 0, 1));
+  }
+  return d;
+}
+function rearmExitFan(u, pIdx) {
+  var p = layout.portals[pIdx], dir = layout.portalDirs[pIdx];
+  var baseAng = Math.atan2(dir.x, dir.z);
+  var exitAng = baseAng + rand(-0.75, 0.75);
+  u.exitX = p.x + Math.sin(exitAng) * (CFG.portalRadius + 0.168);
+  u.exitZ = p.z + Math.cos(exitAng) * (CFG.portalRadius + 0.168);
+  var exitPt = clampPointToRoom({ x: u.exitX, z: u.exitZ }, 0.061, 0.09);
+  u.exitX = exitPt.x; u.exitZ = exitPt.z;
 }
 
 /* ---------------- per-unit AI tick ---------------- */
@@ -2999,6 +3457,50 @@ function updateUnit(u, dt) {
       integrateUnit(u, dt);
       break;
     }
+    case "portalIn": {
+      // staging in the forest (visible through the window), then
+      // walk out through the threshold into the dome
+      if (u.stateT < u.stagingDelay) {
+        u.vx *= 0.85; u.vz *= 0.85;
+        u.x += u.vx * dt; u.z += u.vz * dt; u.y = layout.floorY;
+        var pd0 = layout.portalDirs[u.portalId];
+        u.yaw = angLerp(u.yaw, Math.atan2(pd0.x, pd0.z), dt * 4);
+        break;
+      }
+      var thr = portalLocalToWorld(u.portalId, u.portalLat * 0.35, 0.06);
+      portalSteer(u, thr.x, thr.z, unitSpeed(u) * 1.05, dt);
+      if (portalSignedDist(u, u.portalId) > 0.03 ||
+          u.stateT > u.stagingDelay + 7) {
+        u.state = "staging"; u.stateT = 0; u.stagingDelay = rand(0.10, 0.30);
+      }
+      break;
+    }
+    case "portalOut": {
+      // cross into the forest and walk to the gold pile by the
+      // portal edge (or turn around deeper in, if empty-handed),
+      // deposit, then head back out. No trip limit; HP retained.
+      var carryingOut = u.carry.length > 0;
+      var dest = carryingOut
+        ? portalLocalToWorld(u.returnPortal, PILE_LOCAL.x - 0.09, PILE_LOCAL.z + 0.10)
+        : portalLocalToWorld(u.returnPortal, u.portalLat, -0.52);
+      var ddOut = portalSteer(u, dest.x, dest.z,
+        unitSpeed(u) * (carryingOut ? 1.0 : 1.2), dt);
+      if (ddOut < 0.06 || u.stateT > 8) {
+        depositCarriedGold(u);
+        if (G.mode === "playing") {
+          u.trips++;
+          u.spawnPortal = u.returnPortal;
+          u.exitPortal = u.returnPortal;
+          u.portalLat = rand(-0.09, 0.09);
+          rearmExitFan(u, u.returnPortal);
+          u.stagingDelay = rand(0.30, 0.90);
+          u.state = "portalIn"; u.stateT = 0;
+        } else {
+          deactivateUnit(u);
+        }
+      }
+      break;
+    }
     case "staging": {
       // mill about inside the shield, then sortie in varied directions
       u.vx *= 0.9; u.vz *= 0.9;
@@ -3012,6 +3514,7 @@ function updateUnit(u, dt) {
       integrateUnit(u, dt);
       if (d < 0.10 || u.stateT > 3.2) {
         u.emerged = true;
+        u.portalId = -1;
         decideTask(u);
       }
       break;
@@ -3228,8 +3731,8 @@ function updateUnit(u, dt) {
         }
       }
       if (insidePortal(u) >= 0 && u.carry.length === 0) {
-        // blasted into a portal: it escapes (empty-handed)
-        deactivateUnit(u);
+        // blasted into a portal: into the forest, then back out
+        beginPortalReturn(u, insidePortal(u));
       }
       break;
     }
@@ -3295,10 +3798,10 @@ function doRelayThrow(u) {
 function separateUnits(dt) {
   for (var i = 0; i < units.length; i++) {
     var a = units[i];
-    if (!a.active || a.state === "launched" || a.state === "staging") continue;
+    if (!a.active || a.portalId >= 0 || a.state === "launched" || a.state === "staging") continue;
     for (var j = i + 1; j < units.length; j++) {
       var b = units[j];
-      if (!b.active || b.state === "launched" || b.state === "staging") continue;
+      if (!b.active || b.portalId >= 0 || b.state === "launched" || b.state === "staging") continue;
       var dx = b.x - a.x, dz = b.z - a.z;
       var rr = 0.077 + (a.h + b.h) * 0.16;
       var d2 = dx * dx + dz * dz;
@@ -3475,7 +3978,7 @@ function explode(pos) {
   var R = CFG.blastRadius;
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
-    if (!u.active || u.state === "attract") continue;
+    if (!u.active || u.portalId >= 0 || u.state === "attract") continue;
     var dx = u.x - pos.x, dy = (u.y + u.h * 0.5) - pos.y, dz = u.z - pos.z;
     var d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (d > R + u.h * 0.3) continue;
@@ -4786,7 +5289,7 @@ function maybeReplaceLayout() {
   }
   // staging raiders were inside the old portal positions
   for (var u = 0; u < units.length; u++) {
-    if (units[u].active && (units[u].state === "staging" || units[u].state === "emerge")) {
+    if (units[u].active && (units[u].portalId >= 0 || units[u].state === "staging" || units[u].state === "emerge")) {
       deactivateUnit(units[u]);
     }
   }
@@ -5197,7 +5700,8 @@ function directorTick(dt) {
       G.spawnT = rand(2.7, 4.3) * clamp(1.18 - G.wave * 0.08, 0.60, 1.18);
       if (active > activeCapForWave(G.wave) * 0.75) G.spawnT *= 1.5;
     }
-  } else if (active > 0 && G.mode === "playing") {
+  }
+  if (active > 0 && G.mode === "playing") {
     // failsafe: a wave must never soft-lock on stragglers
     if (G.lastActiveSeen !== active) { G.lastActiveSeen = active; G.stallT = 0; }
     G.stallT = (G.stallT || 0) + dt;
@@ -5212,7 +5716,12 @@ function directorTick(dt) {
       }
     }
   }
-  if (G.spawnQueue.length === 0 && active === 0 && G.mode === "playing") {
+  /* Wave carryover: raiders recycle through the portals without
+     limit, so a wave ends when its spawn queue empties — banner,
+     breath refill, next wave spawns while survivors keep raiding.
+     Victory needs the final queue empty AND every raider dead. */
+  if (G.spawnQueue.length === 0 && G.mode === "playing" &&
+      (G.wave < CFG.wavesTotal || active === 0)) {
     if (!G.respite) {
       G.respite = true; G.betweenT = 3.0;
       if (G.wave < CFG.wavesTotal) {
@@ -5438,6 +5947,7 @@ function animate(nowMs, frame) {
         drawWorldHud();
       }
     }
+    renderPortalDioramas();
     renderer.render(scene, camera);
   } catch (err) {
     var b = document.getElementById("errBox");
@@ -5458,6 +5968,7 @@ window.__dragonRoomDebug = {
   resolveHoardSpot: resolveHoardSpot, pointInFloorPlanes: pointInFloorPlanes,
   chooseFloorPlane: chooseFloorPlane, selectActiveFloor: selectActiveFloor,
   clampPointToRoom: clampPointToRoom,
+  pileCounts: pileCounts, dioramaScene: dioramaScene,
   collideCircleWithRoom: collideCircleWithRoom, rayHitDistance: rayHitDistance,
   rebuildRoomModel: rebuildRoomModel,
   pointInPoly: pointInPoly, edgeInwardNormal: edgeInwardNormal,

@@ -4,6 +4,23 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.7 — 2026-12-26 11:24 PM ET (prepared, not yet pushed)
+
+- Portal dioramas: each portal semicircle is now a stereo window
+  into a still forest (same diorama both portals, no tints).
+  Raiders spawn/stage in the forest, cross seamlessly (clipped at
+  the portal plane, no boundary graphics), deposit stolen gold on
+  a tight per-portal pile made of the gold pieces themselves, and
+  head back out — unlimited trips, HP retained, empty-handed
+  fleers recycle too. No shooting into their world.
+- Wave carryover: a wave ends when its spawn queue empties
+  (banner + breath refill); survivors keep raiding into the next
+  wave. Victory = final queue empty and every raider dead.
+- Ported fresh onto main from the parked `portal-diorama` branch
+  idea (branch code treated as a hint); stereo per-eye renders
+  (640x640, behind-head portals skipped, half-rate at lowest
+  quality level) instead of the branch's mono texture.
+
 ## v1.6 — 2026-12-26 10:39 PM ET (161433b)
 
 - Haste readability: sparkles tightened to the body; 3 bright motes
