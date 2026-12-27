@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.10 — 2026-12-27 10:46 AM ET (prepared locally, not pushed)
+## v2.10 — 2026-12-27 10:46 AM ET (3b5e5ca)
 
 - Tall furniture fix (Michael's 2.04m shelf/storage unit was
   missing): mesh/plane top caps raised 1.9/1.6m -> 2.45m, and
