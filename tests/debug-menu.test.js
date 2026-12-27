@@ -43,14 +43,15 @@ check("menu has Game section then Debug section, in order", () => {
     (i) => i.type === "section" ? "[" + i.label + "]" : i.key);
   eqJson(items, [
     "[Game]", "dioramas",
-    "[Debug]", "log", "gameObjects", "whiteMesh", "roomGeometry",
+    "[Debug]", "log", "gameObjects", "portalCandidates", "whiteMesh",
+    "roomGeometry",
     "frameMetrics",
   ]);
 });
 
 check("menu height matches its items", () => {
   const expected = ctx.DEBUG_MENU_PAD * 2 +
-    2 * ctx.DEBUG_MENU_SECTION_H + 6 * ctx.DEBUG_MENU_ROW_H;
+    2 * ctx.DEBUG_MENU_SECTION_H + 7 * ctx.DEBUG_MENU_ROW_H;
   assert.strictEqual(ctx.DEBUG_MENU_H, expected);
 });
 
@@ -76,7 +77,8 @@ check("dbgOpt defaults: dioramas + room geometry on, rest off", () => {
   const dbgOpt = vm.runInNewContext("(" + m[1] + ")");
   eqJson(dbgOpt, {
     dioramas: true, log: false, gameObjects: false,
-    whiteMesh: false, roomGeometry: true, frameMetrics: false,
+    portalCandidates: false, whiteMesh: false, roomGeometry: true,
+    frameMetrics: false,
   });
   // every menu toggle has a default, and vice versa
   eqJson(
@@ -264,6 +266,13 @@ check("obstacle consumers use footprint, not AABB slab", () => {
   assert(html.includes("obstaclePushOut(o, obj.x, obj.z, radius)"));
   assert(html.includes("rayObstacleT(origin, dir, layout.obstacles[i]"));
   assert(!html.includes("slab test XZ"), "old AABB slab ray test remains");
+});
+
+check("portal candidates recorded with outcomes for debug toggle", () => {
+  assert(html.includes("portalCandidateDebug.push(candRec)"));
+  assert(html.includes('candRec.status = blocked === 0 ? "clear" : "blocked"'));
+  assert(html.includes('bestClear.rec.status = "chosen"'));
+  assert(html.includes("debugPortalCandGroup.visible = dbgOpt.portalCandidates"));
 });
 
 check("build label is a v<major>.<minor> version", () => {

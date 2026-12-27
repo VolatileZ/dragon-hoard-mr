@@ -1,7 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.3 live on main, pushed as 89eb7c2:
-furniture colliders are footprint polygons, not AABBs). This file describes the game as it
+Last updated: 2026-12-27 (v2.4 prepared locally, not pushed:
+Portal candidates debug toggle). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -199,8 +199,10 @@ coordinates normally don't overlap the active room).
     sync (the main scene reads them). Gold counters still update.
   - **Debug** — what debug mode displays, hidden with it:
     *Log panel* (diagnostics panel, default off), *Game objects*
-    (portal/hoard/room-center/center→player/player markers,
-    default off), *White mesh* (global-mesh overlay, drawn white,
+    (portal/hoard/center/player markers, default off), *Portal
+    candidates* (every candidate sampled at placement, colored by
+    outcome: green clear, orange furniture-blocked, grey rejected
+    by a hard test, white chosen; default off), *White mesh* (global-mesh overlay, drawn white,
     default off), *Room geometry* (floor/walls/doors/objects
     overlays, default on), *Frame metrics* (default off;
     placeholder window with ten green/orange/red lines, not
@@ -236,7 +238,7 @@ coordinates normally don't overlap the active room).
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback. Currently v2.3 (v2.0 = the stable milestone
+  headset feedback. Currently v2.4 locally (v2.3 live; v2.0 = the stable milestone
   reference point, 29a8c2d; a major bump resets the minor version
   to 0 — see DEVELOPMENT.md).
 - `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,

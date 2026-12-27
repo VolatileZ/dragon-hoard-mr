@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.3";
-var BUILD_TIMESTAMP = "2026-12-27 2:11 AM ET";
+var BUILD_VERSION = "v2.4";
+var BUILD_TIMESTAMP = "2026-12-27 2:33 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1198,6 +1198,7 @@ var dbgOpt = {
   dioramas: true,        // Game: portal diorama rendering
   log: false,            // Debug: diagnostics ("log") panel
   gameObjects: false,    // Debug: portal/hoard/center/player markers
+  portalCandidates: false, // Debug: every portal candidate considered
   whiteMesh: false,      // Debug: global ("white") mesh overlay
   roomGeometry: true,    // Debug: floor/walls/doors/objects overlays
   frameMetrics: false    // Debug: frame-metrics placeholder window
@@ -1212,6 +1213,13 @@ var debugGameGroup = new THREE.Group(); debugGroup.add(debugGameGroup);
 var debugPlaneGroup = new THREE.Group(); debugGroup.add(debugPlaneGroup);
 var debugObjectMeshGroup = new THREE.Group(); debugGroup.add(debugObjectMeshGroup);
 var debugWhiteMeshGroup = new THREE.Group(); debugGroup.add(debugWhiteMeshGroup);
+var debugPortalCandGroup = new THREE.Group(); debugGroup.add(debugPortalCandGroup);
+/* Every portal candidate sampled by the last layout placement,
+   with its outcome, for the Portal Candidates debug toggle:
+   {x, z, inx, inz, portal, status, blocked, score}
+   status: "rejected" (hard test), "blocked" (furniture probes),
+   "clear", "chosen". Snapshot of the decision, not live geometry. */
+var portalCandidateDebug = [];
 /* Is this mesh the global ("white") room mesh? Do NOT rely on the
    semantic label alone: v2.1 routed overlays by label === "global
    mesh", and on Michael's Quest the white mesh was controlled by
@@ -1241,6 +1249,7 @@ function applyDebugGroupVisibility() {
   debugObjectMeshGroup.visible = dbgOpt.roomGeometry;
   debugWhiteMeshGroup.visible = dbgOpt.whiteMesh;
   debugGameGroup.visible = dbgOpt.gameObjects;
+  debugPortalCandGroup.visible = dbgOpt.portalCandidates;
   // Re-home mesh overlays by classification, in case a record was
   // grouped before its label/AABB settled.
   if (typeof room !== "undefined") {
@@ -1427,9 +1436,39 @@ function debugTube(ax, ay, az, bx, by, bz, r, color) {
   return m;
 }
 /* bounds / floor outline / walls / furniture colliders / layout markers */
+function rebuildPortalCandidateDebug() {
+  disposeDebugChildren(debugPortalCandGroup);
+  if (!portalCandidateDebug.length) return;
+  var fy = layout.floorY;
+  var pos = [], col = [];
+  var colors = {
+    rejected: [0.45, 0.45, 0.45],   // grey: failed a hard test
+    blocked: [1.0, 0.55, 0.1],      // orange: furniture-blocked
+    clear: [0.2, 1.0, 0.45],        // green: clear candidate
+    chosen: [1.0, 1.0, 1.0]         // white: the one picked
+  };
+  for (var i = 0; i < portalCandidateDebug.length; i++) {
+    var c = portalCandidateDebug[i];
+    // dome-center-ish height; chosen raised so it stands out
+    pos.push(c.x + c.inx * 0.04,
+             fy + (c.status === "chosen" ? 0.42 : 0.30),
+             c.z + c.inz * 0.04);
+    var rgb = colors[c.status] || colors.rejected;
+    col.push(rgb[0], rgb[1], rgb[2]);
+  }
+  var geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(col), 3));
+  var points = new THREE.Points(geo, new THREE.PointsMaterial({
+    size: 0.045, sizeAttenuation: true, vertexColors: true,
+    transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }));
+  points.renderOrder = 39; points.frustumCulled = false;
+  debugPortalCandGroup.add(points);
+}
 function rebuildDebugStatic() {
   disposeDebugChildren(debugStaticGroup);   // room-geometry markers
   disposeDebugChildren(debugGameGroup);     // portal/hoard/center/player markers
+  rebuildPortalCandidateDebug();
   var fy = layout.floorY;
   if (room.source === "preview") {
     var b0 = layout.bounds;
@@ -1636,6 +1675,16 @@ function debugLines() {
   lines.push("white sphere=expected hoard, white line=center->player");
   lines.push("magenta=couch/chair yellow=door/window");
   lines.push("white wire=white(global) mesh red/yellow=collider");
+  if (portalCandidateDebug.length) {
+    var pcCounts = { rejected: 0, blocked: 0, clear: 0, chosen: 0 };
+    portalCandidateDebug.forEach(function (c) {
+      if (pcCounts[c.status] != null) pcCounts[c.status]++;
+    });
+    lines.push("portal candidates: " + portalCandidateDebug.length +
+      " (clear " + pcCounts.clear + " blocked " + pcCounts.blocked +
+      " rejected " + pcCounts.rejected + " chosen " + pcCounts.chosen + ")");
+    lines.push("  dots: green=clear orange=blocked grey=rejected white=chosen");
+  }
   if (typeof G !== "undefined" && G.inXR) {
     lines.push("toggle: point at button + trigger, or B/Y");
   }
@@ -1671,6 +1720,7 @@ var DEBUG_TOGGLES = [
   { key: "dioramas",     label: "Portal dioramas", section: "Game" },
   { key: "log",          label: "Log panel",       section: "Debug" },
   { key: "gameObjects",  label: "Game objects",    section: "Debug" },
+  { key: "portalCandidates", label: "Portal candidates", section: "Debug" },
   { key: "whiteMesh",    label: "White mesh",      section: "Debug" },
   { key: "roomGeometry", label: "Room geometry",   section: "Debug" },
   { key: "frameMetrics", label: "Frame metrics",   section: "Debug" }
@@ -5521,7 +5571,7 @@ function segmentOccludedByFurniture(x0, z0, x1, z1) {
    If no boundary spot passes, the portal stands fully inside the
    room at a spot passing the same visibility/route tests. Without
    detected geometry it keeps its desired spot. */
-function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
+function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx) {
   var edges = [];
   var i, w;
   var hasPoly = layout.floorPoly && layout.floorPoly.length >= 3;
@@ -5566,6 +5616,9 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
           inx = -(ez / len) * signs[signI]; inz = (ex / len) * signs[signI];
         }
         // dome must open generally toward the player, not into a wall
+        var candRec = { x: px, z: pz, inx: inx, inz: inz,
+          portal: portalIdx || 0, status: "rejected", blocked: 0, score: null };
+        portalCandidateDebug.push(candRec);
         if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) continue;
         if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) continue;
         if (!portalFootprintClear(px, pz, inx, inz)) continue;
@@ -5620,9 +5673,12 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
               px + inx * 0.10, pz + inz * 0.10)) blocked++;
         var effScore = score + blocked * 2.5 + ed.src +
           (fullFace ? 0 : 0.55);
+        candRec.status = blocked === 0 ? "clear" : "blocked";
+        candRec.blocked = blocked;
+        candRec.score = effScore;
         var cand = {
           pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
-          dir: new THREE.Vector3(inx, 0, inz)
+          dir: new THREE.Vector3(inx, 0, inz), rec: candRec
         };
         if (effScore < bestScore) { bestScore = effScore; best = cand; }
         // Unblocked tier (Michael, v1.6): a portal whose dome/exit is
@@ -5636,8 +5692,8 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
       }
     }
   }
-  if (bestClear) return bestClear;
-  if (best) return best;
+  if (bestClear) { bestClear.rec.status = "chosen"; return bestClear; }
+  if (best) { best.rec.status = "chosen"; return best; }
   // No boundary spot passed: stand the dome fully inside the room,
   // at the spot nearest the desired one that passes the SAME
   // footprint / wall-sightline / route tests (the old fallback took
@@ -5670,6 +5726,10 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     }
   }
   if (searchBest) {
+    portalCandidateDebug.push({ x: searchBest.x - searchBest.dx * 0.04,
+      z: searchBest.z - searchBest.dz * 0.04, inx: searchBest.dx,
+      inz: searchBest.dz, portal: portalIdx || 0, status: "chosen",
+      blocked: 0, score: searchScore });
     return { pos: new THREE.Vector3(searchBest.x, layout.floorY, searchBest.z),
              dir: new THREE.Vector3(searchBest.dx, 0, searchBest.dz) };
   }
@@ -5918,8 +5978,9 @@ function computeRoomLayout(pos, fwd) {
   var wantB = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, latB);
   // portal domes attach to the inside of a wall/boundary, whole
   // footprint in bounds; snap B with A known so the pair stays apart
-  var snapA = snapPortalToBoundary(wantA, hoard, pos, null);
-  var snapB = snapPortalToBoundary(wantB, hoard, pos, snapA.pos);
+  portalCandidateDebug = [];
+  var snapA = snapPortalToBoundary(wantA, hoard, pos, null, 0);
+  var snapB = snapPortalToBoundary(wantB, hoard, pos, snapA.pos, 1);
   var pA = snapA.pos, pB = snapB.pos;
   var dirs = [snapA.dir, snapB.dir];
   pA.y = pB.y = layout.floorY;
@@ -6746,6 +6807,7 @@ window.__dragonRoomDebug = {
   gold: gold, units: units, pointInShield: pointInShield,
   toggleDebug: toggleDebug, debugLines: debugLines,
   dbgOpt: dbgOpt, setDebugToggle: setDebugToggle,
+  get portalCandidateDebug() { return portalCandidateDebug; },
   debugMenuHit: debugMenuHit, debugMenuItemAt: debugMenuItemAt,
   computeRoomLayout: computeRoomLayout, roomCenterPoint: roomCenterPoint,
   resolveHoardSpot: resolveHoardSpot, pointInFloorPlanes: pointInFloorPlanes,
