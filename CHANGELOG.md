@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.5 — 2026-12-27 2:45 AM ET (prepared locally, not pushed)
+## v2.5 — 2026-12-27 2:45 AM ET (b47d2e4)
 
 - Placement waits for geometry to settle: layout (hoard/portals)
   is placed only after plane/mesh changes have been quiet for
