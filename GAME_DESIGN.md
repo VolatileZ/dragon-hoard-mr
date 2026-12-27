@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design & State
 
-Last updated: 2026-12-26 (evening, after placement-bug churn; read this first in any new thread)
+Last updated: 2026-12-26 (late evening, main reset to v0 + hoard 40% fix; read this first in any new thread)
 
 ## The game
 
@@ -34,9 +34,12 @@ in play.
 
 - `v0` — milestone Michael called "great" in room one (commit 1a9614c).
   Branch, not a git tag (connector has no tag tool).
-- `main` — currently da03f2f "convergence" build. KNOWN BROKEN: world moves
-  with head again (regression). Previous main 61d0399 (audited build): world
-  locked, placement still wrong in room two. 00d3c6a before that.
+- `main` — reset to v0 content at 96da575 (plus this doc), then one
+  change on top: hoard placed at 40% of center->player with debug
+  visuals (cyan center, white center->player line, white sphere at
+  expected hoard). Michael testing; focus is main-from-v0 only,
+  driven by his feedback. The da03f2f convergence build (world moved
+  with head) and 61d0399 audited build are history, not deployed.
 - `option1-mesh-steering` — raw-mesh collision/placement/steering + FPS meter,
   no verticality. Deployed once: broken in room two at ~10fps. Parked.
 - `portal-diorama` — forest portal windows, per-portal gold piles, unit
@@ -73,7 +76,12 @@ in play.
 - Furniture box faces classified as walls → every portal candidate vetoed
   in furnished room two (reproduced headlessly: 1,034 tested, 0 accepted).
 - Hoard was player+facing×distance, not center-based; tabletop snap had
-  no inside/wall check.
+  no inside/wall check. Fixed on main-from-v0: center = floor-outline
+  area centroid (pulled inside if concave), expected hoard =
+  center + 40% toward player, actual pile = expected unless a table
+  is right there (validated inside/no-wall) or it is blocked (nearest
+  clear inside spot, no wall crossing). Debug draws the stored
+  placement snapshot, never live values.
 - Debug used live pose; placement used stale captured pose → divergence.
 - Re-placement from live pose on geometry rebuilds → world moves with head.
 - Layout placed on partial geometry/unsettled pose, correction window
