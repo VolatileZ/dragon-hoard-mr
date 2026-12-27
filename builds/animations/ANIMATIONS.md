@@ -228,3 +228,5 @@ v3.10-anim.7: roll sign fix (Rz+ tilts head to -X; side stumble/death/brace were
 v3.10-anim.8: ?debugdir=1 four-knight direction audit scene (kb +X,-X,+Z,-Z, facing +Z).
 
 v3.10-anim.9: debugdir removed (directions confirmed correct in headset), death flame -30%.
+
+v3.10-anim.10: death flame halved again (tip ~1.1x unit height), anchored to core body all types.

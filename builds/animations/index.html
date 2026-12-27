@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.10-anim.9";
-var BUILD_TIMESTAMP = "2026-12-27 6:50 PM ET";
+var BUILD_VERSION = "v3.10-anim.10";
+var BUILD_TIMESTAMP = "2026-12-27 6:56 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -4402,15 +4402,9 @@ function updateDying(dt, time) {
     }
     /* candle flame follows the body (knight: from hit side, down with him) */
     var fk = Math.pow(Math.sin(Math.min(k * 1.25, 1) * Math.PI), 0.6);
-    var fx = d.x, fy = d.y + d.h * 0.22, fz = d.z;
-    if (d.type === "knight" || d.type === "brute") {
-      var fallK = clamp(k / 0.38, 0, 1);
-      var backX = -Math.sin(d.yaw), backZ = -Math.cos(d.yaw);
-      fx = lerp(d.hitX, d.x + backX * d.h * 0.45, fallK);
-      fz = lerp(d.hitZ, d.z + backZ * d.h * 0.45, fallK);
-      fy = lerp(d.y + d.h * 0.55, d.y + d.h * 0.08, fallK);
-    }
-    poseFlame(d.idx, fx, fy, fz, d.h * 0.74 * fk, d.h * 1.54 * fk, time, d.seed);
+    /* flame anchored to core body; tip barely above the unit */
+    poseFlame(d.idx, d.x, d.y + d.h * 0.15, d.z,
+      d.h * 0.37 * fk, d.h * 0.95 * fk, time, d.seed);
     /* dust drifts up */
     if (Math.random() < 0.7)
       burst(d.x + (Math.random() - 0.5) * d.h * 0.5,
