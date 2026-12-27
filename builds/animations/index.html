@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.8-anim.5";
-var BUILD_TIMESTAMP = "2026-12-27 4:17 PM ET";
+var BUILD_VERSION = "v3.8-anim.6";
+var BUILD_TIMESTAMP = "2026-12-27 6:04 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -3974,10 +3974,16 @@ function poseUnit(u, time) {
   if (u.deathK !== undefined && u.deathK >= 0) {
     var dk = u.deathK, up = clamp(dk / 0.22, 0, 1);
     var wig = Math.sin(t * 26) * 0.16 * (1 - dk * 0.6);
+    var dkbX = u.kbX || 0, dkbZ = u.kbZ || 0;
+    var dkbL = Math.hypot(dkbX, dkbZ) || 1;
+    var dfX = Math.sin(u.yaw), dfZ = Math.cos(u.yaw);
+    var dfD = (dkbX * dfX + dkbZ * dfZ) / dkbL;
+    var dsD = (dkbX * dfZ - dkbZ * dfX) / dkbL;
     if (u.type === "knight") {
       var fk2 = clamp(dk / 0.38, 0, 1);
       var ease = fk2 * fk2 * (3 - 2 * fk2);
-      lean = -ease * 1.42 + Math.sin(clamp((dk - 0.38) / 0.2, 0, 1) * Math.PI) * 0.07;
+      lean = ease * 1.42 * dfD + Math.sin(clamp((dk - 0.38) / 0.2, 0, 1) * Math.PI) * 0.07 * dfD;
+      roll = ease * 1.42 * dsD;
       liftY = ease * h * 0.10;
       J.shoulderL.rotation.x = lerp(-1.15, -2.7, up) + wig;
       J.shoulderR.rotation.x = lerp(0, -2.9, up) - wig;
@@ -3995,7 +4001,8 @@ function poseUnit(u, time) {
       J.head.rotation.z = -wig * 0.8;
       J.head.rotation.x = -0.28 * up;
       bob = Math.abs(Math.sin(t * 13)) * h * 0.03 * (1 - dk);
-      lean = 0.22 * up;
+      lean = 0.22 * up + 0.38 * up * dfD;
+      roll = 0.38 * up * dsD;
       liftY = -h * 0.10 * up;
       squash = 1 - 0.10 * up;
       J.hipL.rotation.x = -0.55 * up + wig * 0.4;
@@ -4003,8 +4010,10 @@ function poseUnit(u, time) {
       J.kneeL.rotation.x = 0.85 * up; J.kneeR.rotation.x = 0.85 * up;
     }
   } else if (u.state === "stunned") {
-    var kk = clamp(u.stateT * 4.5, 0, 1);
-    var ke = kk * kk * (3 - 2 * kk);
+    var kk = clamp(u.stateT / 0.22, 0, 1);
+    var kOut = clamp(((u.stunT || 0.5) - u.stateT) / 0.28, 0, 1);
+    var kEnv = Math.min(kk, kOut);
+    var ke = kEnv * kEnv * (3 - 2 * kEnv);
     var kbX = u.kbX || 0, kbZ = u.kbZ || 0;
     var kbL = Math.hypot(kbX, kbZ) || 1;
     var fX = Math.sin(u.yaw), fZ = Math.cos(u.yaw);
@@ -4022,9 +4031,10 @@ function poseUnit(u, time) {
       J.shoulderL.rotation.x = -1.1 * ke; J.shoulderL.rotation.z = -0.8;
       J.head.rotation.x = 0.3 * ke;
     } else {
-      lean = 1.05 * ke * fD;
-      roll = 1.05 * ke * sD;
-      liftY = h * 0.12 * ke * Math.abs(fD);
+      var amp = u.type === "knight" ? 0.62 : 1.0;
+      lean = amp * ke * fD;
+      roll = amp * ke * sD;
+      liftY = h * 0.08 * ke * Math.abs(fD);
       J.shoulderL.rotation.x = -2.4 * ke; J.shoulderR.rotation.x = -2.9 * ke;
       J.shoulderL.rotation.z = -0.9; J.shoulderR.rotation.z = 0.9;
       J.hipL.rotation.x = -0.4 * ke; J.hipR.rotation.x = 0.3 * ke;
@@ -4295,12 +4305,11 @@ var deathFlames = [
 function poseFlame(idx, x, y, z, w, hgt, time, seed) {
   deathFlames.forEach(function (m, li) {
     var s = m.userData.scale;
-    var flick = 1 + Math.sin(time * (27 + li * 9) + seed + li * 2.1) * 0.13 +
-      Math.sin(time * (43 + li * 7) + seed * 2) * 0.07;
+    var flick = 1 + Math.sin(time * (9 + li * 3) + seed + li * 2.1) * 0.035;
     setPart(m, idx, x, y, z,
-      Math.sin(time * (8 + li * 3) + seed) * 0.10,
-      time * (1.6 + li * 1.3) + seed,
-      Math.cos(time * (10 + li * 2) + seed) * 0.10,
+      Math.sin(time * 3 + seed) * 0.03,
+      seed + li * 1.1,
+      Math.cos(time * 2.6 + seed) * 0.03,
       w * s * flick, hgt * (0.75 + 0.25 * s) * flick, w * s * flick);
     m.instanceMatrix.needsUpdate = true;
   });
@@ -4326,7 +4335,7 @@ function updateImpactFlames(dt, time) {
     var k = f.t / 0.45;
     if (k >= 1) { hideFlame(MAXU + i); impactFlames[i] = null; continue; }
     var fk = Math.sin(Math.min(k * 1.2, 1) * Math.PI);
-    poseFlame(MAXU + i, f.x, f.y, f.z, 0.05 * fk, 0.11 * fk, time, f.seed);
+    poseFlame(MAXU + i, f.x, f.y, f.z, 0.035 * fk, 0.08 * fk, time, f.seed);
   }
 }
 function startDeathAnim(u) {
@@ -4334,7 +4343,8 @@ function startDeathAnim(u) {
   dying.push({ type: rigTypeOf(u), idx: u.idx, x: u.x, y: u.y, z: u.z,
     yaw: u.yaw, h: u.h, w: u.w, t: 0, seed: u.seed,
     hitX: u.lastHitX !== undefined ? u.lastHitX : u.x,
-    hitZ: u.lastHitZ !== undefined ? u.lastHitZ : u.z });
+    hitZ: u.lastHitZ !== undefined ? u.lastHitZ : u.z,
+    kbX: u.kbX || 0, kbZ: u.kbZ || 0 });
 }
 var _ghost = { idx: 0, type: "cutpurse", state: "idle", x: 0, y: 0, z: 0,
   vx: 0, vy: 0, vz: 0, yaw: 0, h: 0.13, w: 1, hp: 1, maxHp: 1, phase: 0,
@@ -4358,6 +4368,7 @@ function updateDying(dt, time) {
     g.brute = d.type === "brute";
     g.x = d.x; g.y = d.y; g.z = d.z; g.seed = d.seed; g.w = d.w;
     g.yaw = d.yaw; g.h = d.h; g.carry = []; g.deathK = k;
+    g.kbX = d.kbX; g.kbZ = d.kbZ;
     poseUnit(g, time);
     g.deathK = -1;
     /* quick to black ash */
@@ -5255,6 +5266,8 @@ function hitUnit(u, dmg, fromX, fromZ) {
   if (u.state === "staging" && pointInShield(u.x, u.y + 0.1, u.z) >= 0) return false;
   if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) return false;   // portal shield protects
   u.lastHitX = fromX; u.lastHitZ = fromZ;
+  var _kdx = u.x - fromX, _kdz = u.z - fromZ, _kdl = Math.hypot(_kdx, _kdz) || 1;
+  u.kbX = _kdx / _kdl; u.kbZ = _kdz / _kdl;
   u.hp -= dmg;
   u.burnT = 1.4; u.hitT = 0.22; animEvent("hit", u);
   if (u.hp <= 0) { vaporizeUnit(u); return true; }
@@ -5368,6 +5381,28 @@ function steerToward(u, tx, tz, speed, dt) {
       var tangSign = Math.sign(dx * btx + dz * btz) || 1;
       dvx += btx * bPush * 0.5 * tangSign;
       dvz += btz * bPush * 0.5 * tangSign;
+    }
+  }
+  // unit separation (v3.9): soft push, per-unit radius from
+  // height, conservative (smaller than visuals) so crowds still
+  // reach gold. Active from emerge onward (incl. portal shield),
+  // not while staging inside the diorama.
+  if (u.state !== "staging" && u.state !== "attract") {
+    var myR = u.h * 0.34;
+    for (var ui = 0; ui < units.length; ui++) {
+      var o2 = units[ui];
+      if (o2 === u || !o2.active) continue;
+      if (o2.state === "staging" || o2.state === "attract" ||
+          o2.state === "idle") continue;
+      if (Math.abs(o2.y - u.y) > 0.25) continue;
+      var sx = u.x - o2.x, sz = u.z - o2.z;
+      var sd2 = sx * sx + sz * sz;
+      var pairR = myR + o2.h * 0.34;
+      if (sd2 >= pairR * pairR || sd2 < 1e-8) continue;
+      var sd = Math.sqrt(sd2);
+      var push2 = (1 - sd / pairR) * sp * 1.15;
+      dvx += (sx / sd) * push2;
+      dvz += (sz / sd) * push2;
     }
   }
   var accel = 5.85;

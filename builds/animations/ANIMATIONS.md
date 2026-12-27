@@ -220,3 +220,5 @@ v3.8-anim.3: death v2 hands-up wiggle (staff/pickaxe raised), knight falls backw
 v3.8-anim.4: death crouch + straighter arms, black/brown ash, knockback eased + directional tumble (fwd/back/side from velocity), portal dioramas ON.
 
 v3.8-anim.5: death 0.8s intense flame; stunned directional flop (hit dir plumbed, was always backward); wizard brace; impact flame smaller, none on portal shields; dioramas 512/no-MSAA half-rate for FPS.
+
+v3.8-anim.6: directional death (all types fall away from hit), knight stun softer + smooth resume envelope, solid non-flicker flame taper, smaller impact flame.
