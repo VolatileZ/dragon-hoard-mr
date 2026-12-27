@@ -218,3 +218,5 @@ v3.6-anim.2: death = freeze final frame + candle flame + ash/dust disintegrate u
 v3.8-anim.3: death v2 hands-up wiggle (staff/pickaxe raised), knight falls backward, quick black ash, localized part scatter falling + dust up, 3-layer 80% opaque churn flame following body; primary impact flames half-size 0.45s.
 
 v3.8-anim.4: death crouch + straighter arms, black/brown ash, knockback eased + directional tumble (fwd/back/side from velocity), portal dioramas ON.
+
+v3.8-anim.5: death 0.8s intense flame; stunned directional flop (hit dir plumbed, was always backward); wizard brace; impact flame smaller, none on portal shields; dioramas 512/no-MSAA half-rate for FPS.

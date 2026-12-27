@@ -247,7 +247,7 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.8-anim.4";
+var BUILD_VERSION = "v3.8-anim.5";
 var BUILD_TIMESTAMP = "2026-12-27 4:17 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
@@ -4003,12 +4003,33 @@ function poseUnit(u, time) {
       J.kneeL.rotation.x = 0.85 * up; J.kneeR.rotation.x = 0.85 * up;
     }
   } else if (u.state === "stunned") {
-    var kk = clamp(u.stateT * 5, 0, 1);
-    lean = -1.2 * kk; liftY = h * 0.14 * kk;
-    J.shoulderL.rotation.x = -2.4; J.shoulderR.rotation.x = -2.9;
-    J.shoulderL.rotation.z = -0.9; J.shoulderR.rotation.z = 0.9;
-    J.hipL.rotation.x = -0.4; J.hipR.rotation.x = 0.3;
-    J.kneeL.rotation.x = 0.5; J.kneeR.rotation.x = 0.7;
+    var kk = clamp(u.stateT * 4.5, 0, 1);
+    var ke = kk * kk * (3 - 2 * kk);
+    var kbX = u.kbX || 0, kbZ = u.kbZ || 0;
+    var kbL = Math.hypot(kbX, kbZ) || 1;
+    var fX = Math.sin(u.yaw), fZ = Math.cos(u.yaw);
+    var fD = (kbX * fX + kbZ * fZ) / kbL;
+    var sD = (kbX * fZ - kbZ * fX) / kbL;
+    if (u.type === "wizard") {
+      /* brace in place, any direction: lean into the hit, staff planted */
+      lean = -0.38 * ke * fD + 0.12 * ke;
+      roll = -0.38 * ke * sD;
+      squash = 1 - 0.07 * ke;
+      J.hipL.rotation.x = -0.5 * ke; J.hipR.rotation.x = 0.35 * ke;
+      J.hipL.rotation.z = -0.3 * ke; J.hipR.rotation.z = 0.3 * ke;
+      J.kneeL.rotation.x = 0.7 * ke; J.kneeR.rotation.x = 0.5 * ke;
+      J.shoulderR.rotation.x = -1.5 * ke; J.elbowR.rotation.x = -0.15;
+      J.shoulderL.rotation.x = -1.1 * ke; J.shoulderL.rotation.z = -0.8;
+      J.head.rotation.x = 0.3 * ke;
+    } else {
+      lean = 1.05 * ke * fD;
+      roll = 1.05 * ke * sD;
+      liftY = h * 0.12 * ke * Math.abs(fD);
+      J.shoulderL.rotation.x = -2.4 * ke; J.shoulderR.rotation.x = -2.9 * ke;
+      J.shoulderL.rotation.z = -0.9; J.shoulderR.rotation.z = 0.9;
+      J.hipL.rotation.x = -0.4 * ke; J.hipR.rotation.x = 0.3 * ke;
+      J.kneeL.rotation.x = 0.5 * ke; J.kneeR.rotation.x = 0.7 * ke;
+    }
   } else if (u.state === "launched") {
     var lt = clamp(u.stateT / 0.55, 0, 1);
     var easeT = lt * lt * (3 - 2 * lt);
@@ -4016,8 +4037,14 @@ function poseUnit(u, time) {
     var fwdX = Math.sin(u.yaw), fwdZ = Math.cos(u.yaw);
     var fDot = (u.vx * fwdX + u.vz * fwdZ) / spd;   // +1 knocked forward
     var sDot = (u.vx * fwdZ - u.vz * fwdX) / spd;   // side component
-    lean = easeT * 1.15 * fDot;
-    roll = easeT * 1.15 * sDot;
+    if (u.type === "wizard") {
+      lean = -0.42 * easeT * fDot + 0.12 * easeT;
+      roll = -0.42 * easeT * sDot;
+      squash = 1 - 0.08 * easeT;
+    } else {
+      lean = easeT * 1.15 * fDot;
+      roll = easeT * 1.15 * sDot;
+    }
     J.shoulderL.rotation.x = -2.6 + Math.sin(t * 18) * 0.5;
     J.shoulderR.rotation.x = -2.6 + Math.cos(t * 17) * 0.5;
     J.hipL.rotation.x = Math.sin(t * 15) * 0.8;
@@ -4299,7 +4326,7 @@ function updateImpactFlames(dt, time) {
     var k = f.t / 0.45;
     if (k >= 1) { hideFlame(MAXU + i); impactFlames[i] = null; continue; }
     var fk = Math.sin(Math.min(k * 1.2, 1) * Math.PI);
-    poseFlame(MAXU + i, f.x, f.y, f.z, 0.075 * fk, 0.16 * fk, time, f.seed);
+    poseFlame(MAXU + i, f.x, f.y, f.z, 0.05 * fk, 0.11 * fk, time, f.seed);
   }
 }
 function startDeathAnim(u) {
@@ -4319,7 +4346,7 @@ function updateDying(dt, time) {
   for (var i = dying.length - 1; i >= 0; i--) {
     var d = dying[i];
     d.t += dt;
-    var k = d.t / 1.1;
+    var k = d.t / 0.8;
     if (k >= 1) {
       hideUnitParts(d.idx);
       hideFlame(d.idx);
@@ -4343,8 +4370,8 @@ function updateDying(dt, time) {
         if (slots[jn].instanceColor) slots[jn].instanceColor.needsUpdate = true;
       }
     /* scatter: parts fall down locally in the last stretch */
-    if (k > 0.76) {
-      var s = (k - 0.76) / 0.24, ji = 0;
+    if (k > 0.68) {
+      var s = (k - 0.68) / 0.32, ji = 0;
       for (var sj in slots) {
         var slot = slots[sj];
         if (!slot || !slot.isInstancedMesh) continue;
@@ -4363,7 +4390,7 @@ function updateDying(dt, time) {
           [0x1a120b, 0x3e2723, 0x5d4037], -0.35, 0.22);
     }
     /* candle flame follows the body (knight: from hit side, down with him) */
-    var fk = Math.sin(Math.min(k * 1.12, 1) * Math.PI);
+    var fk = Math.pow(Math.sin(Math.min(k * 1.25, 1) * Math.PI), 0.6);
     var fx = d.x, fy = d.y + d.h * 0.22, fz = d.z;
     if (d.type === "knight" || d.type === "brute") {
       var fallK = clamp(k / 0.38, 0, 1);
@@ -4372,7 +4399,7 @@ function updateDying(dt, time) {
       fz = lerp(d.hitZ, d.z + backZ * d.h * 0.45, fallK);
       fy = lerp(d.y + d.h * 0.55, d.y + d.h * 0.08, fallK);
     }
-    poseFlame(d.idx, fx, fy, fz, d.h * 0.9 * fk, d.h * 2.0 * fk, time, d.seed);
+    poseFlame(d.idx, fx, fy, fz, d.h * 1.05 * fk, d.h * 2.2 * fk, time, d.seed);
     /* dust drifts up */
     if (Math.random() < 0.7)
       burst(d.x + (Math.random() - 0.5) * d.h * 0.5,
@@ -4762,7 +4789,7 @@ var _headFwd = new THREE.Vector3(), _toPortal = new THREE.Vector3();
 var dioramaFrame = 0;
 portals.forEach(function (portal, idx) {
   portal.dioramaRT = [0, 1].map(function () {
-    return new THREE.WebGLRenderTarget(768, 768, { samples: 2 });
+    return new THREE.WebGLRenderTarget(512, 512, { samples: 0 });
   });
   var uniforms = {
     mapL: { value: portal.dioramaRT[0].texture },
@@ -4835,7 +4862,7 @@ function applyPortalDioramaToggle() {
 }
 function renderPortalDioramas() {
   dioramaFrame++;
-  if (qualityLevel >= 2 && (dioramaFrame & 1)) return;  // half-rate under load
+  if (dioramaFrame & 1) return;  // animations branch: dioramas half-rate
   syncPortalAttrs();
   if (!dbgOpt.dioramas) {
     drawPortalCounter(portals[0], pileCounts[0]);
@@ -5236,6 +5263,7 @@ function hitUnit(u, dmg, fromX, fromZ) {
   // knockback shove away from the shot
   var dx = u.x - fromX, dz = u.z - fromZ, dl = Math.hypot(dx, dz) || 1;
   u.vx += (dx / dl) * 0.50; u.vz += (dz / dl) * 0.50;
+  u.kbX = dx / dl; u.kbZ = dz / dl;
   stunUnit(u, u.type === "knight" ? 0.45 : 0.7, false);
   AudioSys.bonk();
   return true;
@@ -6017,6 +6045,7 @@ function explode(pos, radius) {
     if (u.hp <= 0) { vaporizeUnit(u); continue; }
     refreshKnightDamage(u);
     var inv = 1 / (d || 0.05);
+    u.kbX = dx * inv; u.kbZ = dz * inv;
     var push = (2.34 * fall + 0.63) / TYPES[u.type].mass;
     if (shielded) push *= 0.45;
     launchUnit(u, dx * inv * push, 1.35 * fall + 0.50, dz * inv * push);
@@ -6104,7 +6133,7 @@ function updateProjectiles(dt, time) {
     if (surfDist < dirLen) {
       _bv2.copy(_pa).addScaledVector(_bv1, surfDist);
       burst(_bv2.x, _bv2.y, _bv2.z, 12, 0.9, 0.4, FLAME_COLORS, 0.9, 0.35);
-      spawnImpactFlame(_bv2.x, _bv2.y, _bv2.z);
+      if (pointInShield(_bv2.x, _bv2.y, _bv2.z) < 0) spawnImpactFlame(_bv2.x, _bv2.y, _bv2.z);
       p.active = false; p.mesh.visible = false;
       continue;
     }

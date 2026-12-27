@@ -22,7 +22,7 @@
       "branch": "animations",
       "date": "2026-12-27",
       "basedOn": "v3.8",
-      "note": "new models + animation (v3.8-anim.4), dioramas ON, ?stress=1"
+      "note": "new models + animation (v3.8-anim.5), dioramas ON half-rate 512, ?stress=1"
     }
   ]
 }
