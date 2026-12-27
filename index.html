@@ -1218,14 +1218,23 @@ function rebuildDebugStatic() {
       0.09, 0xffffff));
     debugStaticGroup.add(debugRing(hp.x, hp.z, 0.16, 0xffffff, fy + 0.04));
   }
+  // Actual gold pile beacon (yellow, through walls): compare with
+  // the white expected-hoard sphere — if they differ, the pile was
+  // moved by table/blocked logic, or placed in another room.
+  debugStaticGroup.add(debugTube(layout.hoard.x, fy, layout.hoard.z,
+    layout.hoard.x, layout.hoard.y + 1.3, layout.hoard.z, 0.014, 0xffd34d));
+  debugStaticGroup.add(debugSphere(layout.hoard.x, layout.hoard.y + 0.30,
+    layout.hoard.z, 0.07, 0xffd34d));
   var portalCols = [0x37c8e8, 0xb46ae8];
   for (var pi = 0; pi < 2; pi++) {
     debugStaticGroup.add(debugRing(layout.portals[pi].x, layout.portals[pi].z,
       CFG.portalRadius, portalCols[pi], fy + 0.03, layout.portalDirs[pi]));
-    debugStaticGroup.add(debugLine([
-      new THREE.Vector3(layout.portals[pi].x, fy, layout.portals[pi].z),
-      new THREE.Vector3(layout.portals[pi].x, fy + 1.1, layout.portals[pi].z)],
-      portalCols[pi], 0.9, false));
+    // Through-wall portal beacon: tall colored tube + sphere at dome
+    // height, visible even if the portal ended up in another room.
+    debugStaticGroup.add(debugTube(layout.portals[pi].x, fy, layout.portals[pi].z,
+      layout.portals[pi].x, fy + 1.7, layout.portals[pi].z, 0.016, portalCols[pi]));
+    debugStaticGroup.add(debugSphere(layout.portals[pi].x, fy + 0.55,
+      layout.portals[pi].z, 0.10, portalCols[pi]));
   }
   if (typeof xrState !== "undefined" && xrState.playerPos) {
     debugStaticGroup.add(debugRing(xrState.playerPos.x, xrState.playerPos.z,
@@ -1288,6 +1297,15 @@ function debugLines() {
     lines.push("expected hoard (40% center->player): " +
       fmtM(layout.hoardExpected.x) + ", " + fmtM(layout.hoardExpected.z) +
       "  actual offset: " + fmtM(hoardOffset) + "m");
+  }
+  for (var ppi = 0; ppi < 2; ppi++) {
+    var pp2 = layout.portals[ppi], pd2 = layout.portalDirs[ppi];
+    var pinX = pp2.x + pd2.x * 0.25, pinZ = pp2.z + pd2.z * 0.25;
+    lines.push("portal " + (ppi === 0 ? "A (cyan)" : "B (violet)") + ": " +
+      fmtM(pp2.x) + ", " + fmtM(pp2.z) +
+      (layout.hoardPlayer ? "  " + fmtM(Math.hypot(pp2.x - layout.hoardPlayer.x,
+        pp2.z - layout.hoardPlayer.z)) + "m from player@place" : "") +
+      "  in green: " + (pointInFloorPlanes(pinX, pinZ) ? "yes" : "NO"));
   }
   if (typeof xrState !== "undefined" && xrState.playerPos) {
     var pClear = [0, 1].map(function (pi3) {
@@ -4190,23 +4208,54 @@ function pointInFloorPlanes(x, z) {
   }
   return false;
 }
+/* The player's floor plane among however many rooms the headset
+   handed us: prefer one containing the player, then the largest.
+   There is no room ID in WebXR, so containment is the filter. */
+function chooseFloorPlane(pos) {
+  if (!room.floorPlanePolys || !room.floorPlanePolys.length) return null;
+  var chosen = null;
+  for (var i = 0; i < room.floorPlanePolys.length; i++) {
+    var fp = room.floorPlanePolys[i];
+    if (fp.area < 0.05) continue;
+    var contains = pos ? pointInPoly(pos.x, pos.z, fp.poly) : false;
+    if (!chosen || (contains && !chosen.contains) ||
+        (contains === chosen.contains && fp.area > chosen.fp.area)) {
+      chosen = { fp: fp, contains: contains };
+    }
+  }
+  return chosen ? chosen.fp : null;
+}
+/* Make the placement outline (layout.floorPoly — used by hoard
+   clearance, portal footprint/route tests, room extent, collision)
+   the player's active floor plane. Previously it was simply the
+   LARGEST floor plane, which can be another room's floor: the
+   center was then correct (computed from the player's plane) while
+   the coins and portals were placed against the other room's
+   outline and ended up there. */
+function selectActiveFloor(pos) {
+  var fp = chooseFloorPlane(pos);
+  if (!fp) return null;
+  room.floorPoly = fp.poly;
+  layout.floorPoly = fp.poly;
+  if (fp.bounds) {
+    room.floorBounds = fp.bounds;
+    layout.bounds = { minX: fp.bounds.minX + 0.12, maxX: fp.bounds.maxX - 0.12,
+      minZ: fp.bounds.minZ + 0.12, maxZ: fp.bounds.maxZ - 0.12 };
+  }
+  if (fp.centerY != null) {
+    room.floorY = clamp(fp.centerY, -0.35, 0.35);
+    layout.floorY = room.floorY;
+  }
+  return fp;
+}
 function roomCenterPoint(pos, fwd, centerDist) {
   // Prefer the actual detected floor plane(s) — the green fill in
   // debug — over layout.floorPoly, which can be a global-mesh AABB
   // rectangle or a stale outline and whose centroid can land outside
-  // the green. Among floor planes, prefer one containing the player
-  // (that is the player's floor), then the largest.
+  // the green.
   if (room.floorPlanePolys && room.floorPlanePolys.length) {
-    var chosen = null;
-    for (var i = 0; i < room.floorPlanePolys.length; i++) {
-      var fp = room.floorPlanePolys[i];
-      if (fp.area < 0.05) continue;
-      var contains = pointInPoly(pos.x, pos.z, fp.poly);
-      if (!chosen || (contains && !chosen.contains) ||
-          (contains === chosen.contains && fp.area > chosen.fp.area)) {
-        chosen = { fp: fp, contains: contains };
-      }
-    }
+    var chosenFp = chooseFloorPlane(pos);
+    var chosen = chosenFp ? { fp: chosenFp } : null;
     if (chosen) {
       var fcen = polyCentroid(chosen.fp.poly);
       if (pointInPoly(fcen.x, fcen.z, chosen.fp.poly)) {
@@ -4301,6 +4350,7 @@ function resolveHoardSpot(expected, center, pos) {
    — or on a tabletop when a table stands right there. Portals snap
    onto a wall/boundary with the whole dome inside the room. */
 function computeRoomLayout(pos, fwd) {
+  selectActiveFloor(pos);
   var right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   var ext = roomExtentAhead(pos, fwd, right);
   var centerDist = clamp(ext.depth * 0.52, 1.05, 2.1);
@@ -4663,9 +4713,23 @@ function rebuildRoomModel() {
       var recPoly = rec.pts.map(function (pt) { return { x: pt.x, z: pt.z }; });
       var area = Math.abs(polySignedArea(recPoly));
       if (recPoly.length >= 3) {
-        room.floorPlanePolys.push({ poly: recPoly, area: area });
+        room.floorPlanePolys.push({ poly: recPoly, area: area,
+          bounds: { minX: rec.aabb.minX, maxX: rec.aabb.maxX,
+                    minZ: rec.aabb.minZ, maxZ: rec.aabb.maxZ },
+          centerY: rec.center.y });
       }
-      if (area > floorArea) { floorArea = area; floorRec = rec; }
+      // Prefer the floor containing the player over merely the
+      // largest: the largest can be another room's floor.
+      var pPos = (typeof xrState !== "undefined") ? xrState.playerPos : null;
+      var containsPlayer = pPos ? pointInPoly(pPos.x, pPos.z, recPoly) : false;
+      var curContains = (floorRec && pPos)
+        ? pointInPoly(pPos.x, pPos.z,
+            floorRec.pts.map(function (pt) { return { x: pt.x, z: pt.z }; }))
+        : false;
+      if (!floorRec || (containsPlayer && !curContains) ||
+          (containsPlayer === curContains && area > floorArea)) {
+        floorArea = area; floorRec = rec;
+      }
     }
   });
   room.meshRecords.forEach(function (rec) {
@@ -4709,6 +4773,11 @@ function rebuildRoomModel() {
     room.floorPoly = null; room.floorBounds = null;
   }
   layout.floorPoly = room.floorPoly;
+  // Once the player's placement pose is known, the outline must be
+  // their floor plane, not the largest / mesh-AABB outline above.
+  if (typeof xrState !== "undefined" && xrState.playerPos) {
+    selectActiveFloor(xrState.playerPos);
+  }
   if (room.floorBounds) {
     layout.floorY = room.floorY;
     layout.bounds = { minX: room.floorBounds.minX + 0.12,
@@ -5106,6 +5175,7 @@ window.__dragonRoomDebug = {
   toggleDebug: toggleDebug, debugLines: debugLines,
   computeRoomLayout: computeRoomLayout, roomCenterPoint: roomCenterPoint,
   resolveHoardSpot: resolveHoardSpot, pointInFloorPlanes: pointInFloorPlanes,
+  chooseFloorPlane: chooseFloorPlane, selectActiveFloor: selectActiveFloor,
   clampPointToRoom: clampPointToRoom,
   collideCircleWithRoom: collideCircleWithRoom, rayHitDistance: rayHitDistance,
   rebuildRoomModel: rebuildRoomModel,

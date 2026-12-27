@@ -45,6 +45,15 @@ in play.
   largest), stale outlines cleared, layout re-placed if refined
   geometry leaves the stored center outside the green; lime outline
   = placement floor outline, green fill = floor plane(s).
+  Next report: center correct, coins missing, portals nowhere —
+  coins/portals still used other room outline (largest floor plane)
+  while center used player's plane; reproduced offline (expected
+  spot in current room, pile resolved to other room's center).
+  Fix prepared, awaiting Michael's go-ahead per process rule:
+  placement outline = player's active floor plane everywhere
+  (compute + rebuild), through-wall debug beacons for portals
+  (cyan/violet) and actual hoard (yellow), panel portal coords /
+  distance / in-green.
   Michael testing; focus is main-from-v0 only,
   driven by his feedback. The da03f2f convergence build (world moved
   with head) and 61d0399 audited build are history, not deployed.
@@ -131,3 +140,6 @@ in play.
   actual room geometry and reproduce offline before shipping placement fixes.
 - One change at a time. Do not regress world-locked, ever.
 - Michael flips Pages source branch himself; no subfolder deploys on main.
+- Before any commit/push permission request, first send Michael a
+  message listing what changed and what is in the build, and wait for
+  his go-ahead; only then trigger the push (and its permission card).
