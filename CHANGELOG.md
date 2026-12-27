@@ -5,6 +5,13 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.15 — 2026-12-27 11:53 AM ET
+
+- Unified wall panel: loading (provisional float until placement,
+  wall unknown), ready (game UI + "Pull the trigger to begin"
+  under it), playing, and end summary all on the wall HUD.
+  Floating loading plate and separate end panel retired.
+
 ## v2.14 — 2026-12-27 11:38 AM ET
 
 - Loading/ready plate restyled to match intro/end panels (dark
