@@ -1,0 +1,71 @@
+# Dragon Hoard MR — Changelog
+
+Newest first. Versions: minor bump every game commit, major bump only
+when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
+the game version. Commit hashes are on `main` unless noted.
+
+## v1.5 — 2026-12-26 10:18 PM ET (ee67e5b)
+
+- Tiny cutpurse variant removed (was 12% at 6.7–8.1cm, same stats,
+  read as confusing). All cutpurses normal size; slight per-unit
+  height jitter retained for all types.
+- Big knight brutes (15%, 19.4–23.5cm) now functionally distinct:
+  +2 HP (5 total), 20% slower carrying or not.
+- Wizard staff body recolored brown → uniform yellow; blue orb kept.
+- Speed-buff sparkles on the buffed unit doubled (~14/s → ~28/s,
+  longer-lived, brighter); cast-complete burst 12 → 20.
+
+## v1.4 — 2026-12-26 10:07 PM ET (5dfc4de)
+
+- Global white mesh no longer occludes. Labeled/all object meshes and
+  wall/furniture-top planes still occlude. Global mesh kept for debug
+  overlay + no-floor-plane fallback. Placement/pathing/collision
+  unchanged.
+
+## v1.3 — 2026-12-26 10:00 PM ET (96fd242)
+
+- Portals 10% bigger (dome radius 0.2475m → 0.27225m).
+- Death fade reverted to original instant vaporize; Michael to
+  rethink death presentation.
+- FPS counter always visible upper-right (2D + head-locked MR twin).
+- Build label always visible upper-left: version + ET timestamp.
+  Versioning rule established here.
+
+## Post-v1 six updates — 2026-12-26 (d48f32f, pre-version-label)
+
+1. Units 10% smaller (speeds unchanged).
+2. Gold at 30% of center→player, minimum 2ft from player, else room
+   center (was 40%, no minimum).
+3. MR end-of-game summary panel mid-room facing the player.
+4. Portals 50% smaller (dome radius 0.495m → 0.2475m); escape trigger
+   radius kept, so escaping no harder.
+5. Normal projectiles: crisp mini-fireballs instead of fuzzy glow.
+6. Longer death fade with sparkles. (Reverted in v1.3.)
+
+## v1 — 2026-12-26 (8eaf119, milestone branch `v1`)
+
+Placement finally trustworthy in the problem room ("much better"):
+placement outline = the floor plane containing the player, everywhere
+(the Quest can hand over multiple rooms' geometry; coins/portals had
+been placed against the other room). Through-wall debug beacons for
+portals and hoard; panel portal diagnostics.
+
+## Pre-v1 placement fixes — 2026-12-26 (on main-from-v0)
+
+- abc3fea: room center from the player's floor plane (was computed
+  from a possibly-stale/other-room outline); stale outlines cleared;
+  re-place if the stored center leaves the floor; debug distinguishes
+  floor fill vs placement outline.
+- 9f7c4e0: hoard actually implemented as center-based (v0 never had
+  the rule — it was player+facing×distance with an unvalidated
+  tabletop snap); debug center/line/expected-hoard visuals drawn from
+  the stored placement snapshot.
+- 96da575: main reset to v0 content (+ design doc) for a stable base.
+
+## v0 — 2026-12-26 (1a9614c, milestone branch `v0`)
+
+First build Michael called "great" (room one). Quest 3 WebXR MR via
+GitHub Pages top-level URL. Failed in a second room — the placement
+saga above is the fix path. Parked experiments from this era:
+`option1-mesh-steering` (raw-mesh steering, ~10fps in room two),
+`portal-diorama` (forest portal windows, retest pending).

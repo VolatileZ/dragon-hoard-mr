@@ -1,0 +1,62 @@
+# Dragon Hoard MR — Development & Working Agreements
+
+How Michael and Kit work on this game. Binding unless Michael changes
+them. Design lives in GAME_DESIGN.md, history in CHANGELOG.md.
+
+## Process rules (Michael, 2026-12-26)
+
+- Stability first. Quality over speed. Take time, audit carefully.
+- Tell Michael what you are about to do before doing it. No silent
+  actions. Information questions get answers, not execution.
+- No deploy without Michael's explicit approval of the specific build.
+- Before any commit/push permission request, first send Michael a
+  message listing what changed and what is in the build, and wait for
+  his go-ahead; only then trigger the push (and its permission card).
+  (Doc-only commits Michael has pre-approved in principle still get
+  reported in the same message flow.)
+- One change at a time where practical; Michael may explicitly batch.
+- Never regress world-locked behavior.
+- Two failed fixes on the same issue → stop and reassess.
+- Michael flips the GitHub Pages source branch himself. No subfolder
+  deploys. Work on `main` unless he directs otherwise.
+- MR only: no developer accounts, no sideloading, no VR fallback.
+
+## The build-request ritual
+
+Michael's standing instructions with each change batch, verbatim in
+spirit: take your time; update the design doc (and changelog) with
+what's changing and anything new; test the changes; think about
+edge cases and raise them; if a change is not going well, don't do
+it — report back instead; when ready, say how it went and ask to
+push/deploy a new version.
+
+## Versioning
+
+- Minor bump with every game commit (v1.5 → v1.6 → …); major bump
+  only when Michael says so.
+- Build label upper-left shows version + build timestamp in Eastern
+  Time. FPS counter upper-right. Both always visible, 2D and MR.
+- Doc-only commits don't bump the game version (the label describes
+  the game build). *(Proposed by Kit 2026-12-26; Michael to confirm.)*
+
+## Testing & verification
+
+- No fix claims verified only against simulated rooms. For placement
+  issues, capture Michael's actual room geometry (debug capture) and
+  reproduce offline before claiming a fix.
+- Offline tests (syntax, extracted-logic, static checks) are reported
+  as exactly that — never as headset verification. Visual/feel changes
+  need Michael's headset verdict.
+- After pushing, verify the live GitHub Pages file hash matches the
+  approved local build before reporting it live; send a cache-busted
+  test link (`?v=<short-sha>`).
+
+## Deploy mechanics
+
+- Repo VolatileZ/dragon-hoard-mr (public, Michael-approved); Pages
+  serves `main`. Push `index.html` + docs via the GitHub connector
+  (`push-files`), which triggers Michael's write-approval card.
+- Verify current main head before pushing; account for any
+  intervening commit.
+- Local source: `~/workspace/dragon-host/repo` on Kit's machine;
+  design doc mirrored at `~/workspace/projects/dragon-hoard-mr/`.

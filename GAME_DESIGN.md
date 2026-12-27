@@ -1,246 +1,156 @@
-# Dragon Hoard MR — Design & State
+# Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-26 (night, v1.5 prepared, awaiting Michael's push approval; read this first in any new thread)
+Last updated: 2026-12-26 (v1.5 live). This file describes the game as it
+currently is. History lives in CHANGELOG.md; how we work on it lives in
+DEVELOPMENT.md. Read this first in any new thread.
 
 ## The game
 
-Quest 3 WebXR mixed-reality shooting gallery. The player is a dragon defending
-~30 individual gold pieces in their real room from small fantasy invaders
-(knights, wizards, cutpurses, dwarves) who emerge from two shielded portal
-domes (far-left / far-right, anti-spawn-camp), steal gold, and carry it back
-to a portal to escape. Invaders do not attack the player. Dropped gold stays
-in play.
+Quest 3 WebXR mixed-reality shooting gallery. The player is a dragon
+defending 30 individual gold pieces in their real room from small fantasy
+invaders who emerge from two shielded portal domes, steal gold, and carry
+it back to a portal to escape. Invaders never attack the player; the
+pressure is purely theft. Dropped gold stays in play where it fell.
 
-- One trigger: tap = near-instant flame spurt; hold ~500ms = fireball arc
-  preview, release launches arcing AoE fireball that pushes survivors.
-  Fireball must land on the same spot flame would have hit.
+- **Win:** repel all 6 waves with at least one coin kept.
+  **Lose:** all 30 coins carried through the portals.
+- **One trigger:** tap = near-instant flame spurt; hold ~500ms =
+  fireball arc preview, release launches an arcing AoE fireball that
+  damages and pushes survivors. The fireball must land on the same spot
+  the flame would have hit.
 - Projectiles originate from the controller ("holding a dragon").
-- Generous shared breath pool; dynamic collision stuns.
-- Sizes mostly 4–7in, rare 8–9in knight brutes (units 10%
-  smaller than v1; speeds unchanged); normally 15–25
-  active, up to ~50 peak (proposed numbers, not explicitly confirmed).
+- Shared breath pool (100; flame 3, fireball 20, regen 26/s) — generous
+  by design, pacing rather than a hard limiter.
+- Deaths are an instant vaporize (gold drop + flame/smoke burst).
+  Death presentation is an open design question Michael wants to
+  rethink; a fade experiment was reverted (see CHANGELOG v1.3).
+
+## Invaders
+
+All heights have slight per-unit jitter (±~10%). Size differences that
+look meaningful must be meaningful — that is a design rule, learned
+from the removed tiny-cutpurse variant.
+
+| Type | Height | HP | Role |
+|---|---|---|---|
+| Cutpurse (green) | ~10cm | 1 | Fast basic thief. |
+| Knight | ~15cm | 3 | Shield blocks flame head-on; flank or fireball. |
+| Knight brute (15% of knights) | 19–24cm | 5 | +2 HP, 20% slower. Size signals toughness. |
+| Wizard | ~14cm | 2 | Support: hastes allies (+55% speed, 3.6s, blue sparkles + beam); levitates gold out personally if nobody to buff. Yellow staff, blue orb. |
+| Dwarf | ~11cm | 2 | Hauler: carries 2 coins (slower when loaded), prefers dropped gold. |
+
+Waves: 6 total, composition escalates (cutpurses from wave 1, knights
+2+, dwarves 3+, wizards 4+, surge at 5–6). Active cap rises 18 → 48.
+Spawn director favors the portal the player isn't covering and
+sometimes splits groups across both. A 30s stall failsafe sends
+stragglers fleeing so a wave can never soft-lock.
+
+## Portals and hoard placement
+
+- Two portal domes (radius 0.272m) on walls, far-left / far-right
+  relative to the player (anti-spawn-camp), whole footprint inside the
+  room. The dome interior is shielded: raiders inside can't be shot;
+  carriers must cross the dome to the wall face to escape.
+- Hoard: 30% of the way from room center toward the player, at least
+  2ft from the player, else the room center. If a suitable table/desk
+  top is right at that spot the pile goes on it; if blocked, nearest
+  clear inside spot reachable without crossing a wall.
+
+## Room geometry: what the Quest gives us, and what we use it for
+
+The session requests `local-floor`, `plane-detection` and
+`mesh-detection` as required features, with a fallback ladder (planes
+required → all optional → floor only → bare) because optional features
+can be silently dropped, and requesting unused features (anchors,
+depth-sensing, bounded-floor) makes Quest Browser reject the request.
+
+Two kinds of geometry arrive per frame:
+
+**Detected planes** — flat polygons with a semantic label and
+orientation. This is what gameplay runs on:
+- `floor` planes → the placement outline, room center, hoard spot.
+- `wall` / `door` / `window` planes (and unlabeled verticals) → wall
+  segments: portal placement, line-of-sight/wall-crossing checks.
+- Horizontal planes at furniture height → furniture surface boxes:
+  colliders, tabletop hoard, gold landing, occlusion.
+- `ceiling` → recognized, unused for gameplay.
+- Labels can be missing; classification falls back to orientation and
+  height (horizontal low = floor, high = ceiling, mid = furniture).
+
+**Detected meshes** — triangle meshes with a semantic label:
+- **Global mesh** ("white mesh"): one mesh of the whole room. Ignored
+  for placement, pathing and collision; since v1.4 it does not occlude
+  either. Kept only for the debug overlay and as a no-floor-plane
+  bounding-box fallback.
+- **Object meshes** (table, couch, desk, …): contribute axis-aligned
+  bounding-box colliders and depth-only occlusion, so raiders are
+  hidden behind real furniture. Gameplay uses the box, never the raw
+  triangles. An object that exists only in the global mesh (no label,
+  no furniture plane) gets no collider — known gap.
+
+**Multiple rooms:** Space Setup persists up to 15 scanned rooms and may
+hand the page geometry from more than the active one. WebXR exposes no
+room ID or active-room flag, so everything placement-related filters by
+player containment: the active floor plane is the one containing the
+player, and room center + placement outline both come from it. Known
+gap: furniture colliders from other rooms are not yet filtered (their
+coordinates normally don't overlap the active room).
+
+**Invariants** (each bought with a real bug; do not regress):
+- World-locked always: placed things never move with head movement;
+  re-placement uses the stored placement snapshot, never live pose.
+- Debug visuals draw the same stored values placement used — debug and
+  reality must not diverge.
+- Portal placement uses floor outline + hard wall segments only.
+  Furniture faces are not walls and must not veto candidates.
+- Any emergency/fallback placement is verified inside the room first.
+- The page retains no geometry across restarts; stale geometry is a
+  within-session problem, other-room geometry is a Quest-side fact.
+
+## UI and debug
+
+- Always visible: FPS counter (upper-right), build label
+  "vX.Y · timestamp ET" (upper-left, below Room debug button). DOM
+  plates in 2D, head-locked twins in MR.
+- HUD (wave, gold, breath) on the wall in front of the player in MR.
+- End-of-game summary mid-room facing the player in MR (same content
+  as the 2D end card), pull trigger to play again.
+- Room debug (button or squeeze): transparent labeled geometry
+  overlays (green = floor planes, lime = placement outline, orange =
+  walls, cyan = room center, white sphere = expected hoard, white
+  line = center→player, through-wall beacons for portals/hoard) plus
+  a diagnostics panel. Geometry capture dumps JSON for offline repro.
+  Log output only when debug is on; starting UI stays unobstructed.
 
 ## Delivery
 
-- Muse published Space links embed the game in an iframe without
-  `xr-spatial-tracking`, so MR cannot start there. Muse app on Quest also
-  lacks `immersive-ar`. MR only works top-level.
-- Live build: GitHub Pages, https://volatilez.github.io/dragon-hoard-mr/
-  (repo VolatileZ/dragon-hoard-mr, public — approved by Michael for this game).
-  Pages serves the branch selected in repo Settings → Pages (currently main).
-  After switching branches, wait for deploy, reload, add `?v=N` if cached.
-- No developer accounts, no sideloading, no VR fallback (Michael, firm).
+- Live: GitHub Pages, https://volatilez.github.io/dragon-hoard-mr/
+  (repo VolatileZ/dragon-hoard-mr, public with Michael's approval;
+  Pages serves the branch chosen in Settings → Pages, currently main).
+- MR only works top-level: Muse published Space links embed the game
+  in an iframe without `xr-spatial-tracking`, and the Muse app on
+  Quest lacks `immersive-ar`. No developer accounts, no sideloading,
+  no VR fallback (Michael, firm).
+- Single self-contained `index.html`; audio is synthesized, no assets.
+  A 2D mode exists for desktop/phone preview and testing.
 
 ## Branches
 
-- `v0` — milestone Michael called "great" in room one (commit 1a9614c).
-  Branch, not a git tag (connector has no tag tool).
-- `v1` — 8eaf119, tagged 2026-12-26 after Michael retested in the
-  problem room: "much better", walls factored in, white mesh ignored
-  for placement/collision. Branch, not a git tag (same as v0).
-- `main` — reset to v0 content at 96da575 (plus this doc), then one
-  change on top: hoard placed at 40% of center->player with debug
-  visuals (cyan center, white center->player line, white sphere at
-  expected hoard). Michael then reported the cyan center outside the
-  green floor fill: center had been computed from layout.floorPoly
-  (which can be a global-mesh AABB rectangle, a stale outline, or a
-  pre-floor pose fallback), not from the rendered floor plane(s).
-  Fixed: center from the floor plane containing the player (else
-  largest), stale outlines cleared, layout re-placed if refined
-  geometry leaves the stored center outside the green; lime outline
-  = placement floor outline, green fill = floor plane(s).
-  Next report: center correct, coins missing, portals nowhere —
-  coins/portals still used other room outline (largest floor plane)
-  while center used player's plane; reproduced offline (expected
-  spot in current room, pile resolved to other room's center).
-  Fix deployed as 8eaf119 after pre-push summary + go-ahead;
-  placement outline = player's active floor plane everywhere
-  (compute + rebuild), through-wall debug beacons for portals
-  (cyan/violet) and actual hoard (yellow), panel portal coords /
-  distance / in-green.
-  Michael retested 8eaf119: "much better" → tagged v1 (above).
-  Focus remains main only, driven by his feedback. The da03f2f convergence build (world moved
-  with head) and 61d0399 audited build are history, not deployed.
-- `option1-mesh-steering` — raw-mesh collision/placement/steering + FPS meter,
-  no verticality. Deployed once: broken in room two at ~10fps. Parked.
-- `portal-diorama` — forest portal windows, per-portal gold piles, unit
-  recycling. Preview black-portal bug fixed; Michael's retest pending.
+- `main` — the game. All work happens here, driven by Michael's
+  headset feedback.
+- `v0` (1a9614c), `v1` (8eaf119) — milestone rollback points. Branches,
+  not git tags (the GitHub connector has no tag tool). Michael flips
+  the Pages source branch himself if a rollback is ever needed.
+- `option1-mesh-steering` — raw-mesh collision/placement/steering.
+  Parked: broken in room two at ~10fps.
+- `portal-diorama` — forest portal windows, per-portal gold piles,
+  unit recycling. Parked, retest pending.
 
-## Michael's reported issues (acceptance criteria, his words/paraphrase)
+## Future ideas discussed (not committed)
 
-1. Portals spawned outside room / in closet / at an angle on furniture.
-   Must be in bounds, on a wall, correctly oriented.
-2. Hoard outside room. Must be inside, between room center and player
-   (debug white ball showed correct spot; actual hoard differed).
-   Current rule (2026-12-26 night): 30% of center->player, at least
-   2ft from the player, else default to the room center.
-3. Log said player outside room while debug center/line were correct —
-   debug info and used info must not diverge.
-4. World objects moving with head movement — never acceptable.
-5. Portal logic must not use white-mesh/mesh-collider checks — walls only.
-6. White mesh not shown in debug; surfaces labeled by type, portal-allowed
-   surfaces explicitly marked (PORTAL OK / no).
-7. Log only when debug enabled; no origin display; starting UI unobstructed.
-8. Emergency fallback must be verified inside, never outside.
-
-## Confirmed facts (from Michael's headset)
-
-- v0 worked in room one; failed in room two even after rescan/restart.
-- Debug geometry (walls/closet outline) looked correct while portals were
-  wrong; EMERGENCY logs: no candidate found for each portal.
-- Room center + center→player debug line correct; hoard still outside.
-- Audited build 61d0399: world locked, placement still broken.
-- Convergence build da03f2f: world moves with head again.
-- Option 1 mesh build: ~10fps in room two.
-- Portal diorama preview: portal interior black (fixed, unretested).
-
-## Root causes actually established
-
-- Furniture box faces classified as walls → every portal candidate vetoed
-  in furnished room two (reproduced headlessly: 1,034 tested, 0 accepted).
-- Hoard was player+facing×distance, not center-based; tabletop snap had
-  no inside/wall check. Fixed on main-from-v0: center = floor-outline
-  area centroid (pulled inside if concave), expected hoard =
-  center + 30% toward player (2ft minimum from player, else center;
-  was 40% in the 9f7c4e0–8eaf119 builds), actual pile = expected
-  unless a table
-  is right there (validated inside/no-wall) or it is blocked (nearest
-  clear inside spot, no wall crossing). Debug draws the stored
-  placement snapshot, never live values.
-- Debug used live pose; placement used stale captured pose → divergence.
-- Re-placement from live pose on geometry rebuilds → world moves with head.
-- Layout placed on partial geometry/unsettled pose, correction window
-  closed, frozen anchor prevented recovery.
-- Floor outline spans closet; closet front (door/other label) not a hard
-  occluder → closet portals passed as legitimate.
-
-## Hypotheses NOT yet verified in-headset
-
-- Exact label/orientation values Quest gives for Michael's rooms.
-- Whether convergence lock timing feels right / fixes placement.
-- Mesh build 10fps cause (index rebuilds vs query cost vs bad room data).
-- Diorama mono-interior acceptability, FPS cost.
-
-## Geometry model (current main line)
-
-- Planes do gameplay work: floor outline, wall segments, furniture
-  colliders. Object meshes contribute bounding-box colliders only.
-  White/global mesh is ignored for placement, pathing and collision
-  decisions and, since v1.4, does not occlude either (debug overlay
-  + AABB fallback only). Labeled object meshes still occlude
-  (depth-only, raiders hidden behind real furniture) and are one
-  source of furniture bounding boxes; wall/furniture-top plane
-  polygons also occlude. Michael directed this split 2026-12-26.
-- The headset may hand the page geometry from multiple scanned rooms
-  (Space Setup keeps up to 15; WebXR exposes no room ID / active-room
-  flag). Filter by player containment: center AND placement outline
-  come from the floor plane containing the player. Furniture colliders
-  from other rooms are not yet filtered (coordinates normally don't
-  overlap the active room; known gap, same bug class).
-- Portal placement: floor outline + hard wall segments only (walls-only).
-- Debug: squeeze or Room debug button toggles; FPS meter always visible;
-  geometry capture (debug on → Capture / C / double-squeeze) dumps JSON.
-
-## Future features discussed (not committed)
-
-- Portal dioramas (branch exists): shared still forest, independent gold
-  piles, returned units deposit and head back out, no shooting in.
-- Mesh as source of truth + steering (Option 1 branch): beeline + probe
-  rays; verticality later (climb/jump, cat tube loop as terrain).
-- Scorch/ash marks and burning deaths (post-v0 attempts; not on main,
-  not re-requested).
-
-## Post-v1 updates (pushed 2026-12-26 night as d48f32f, live verified)
-
-Michael requested, Kit implemented on top of v1, pushed after his
-go-ahead, live Pages hash verified:
-
-1. Units 10% smaller (heights, special scout/brute ranges, collision
-   radii; speeds unchanged).
-2. Gold at 30% of center->player, minimum 2ft (0.6096m) from player,
-   else room center. Table/nudge resolution also respects the 2ft
-   minimum unless the expected spot is already the center default.
-   Edge case: 30% spot is 0.7x center-distance from the player, so if
-   the player stands within ~0.87m of the center, gold defaults to
-   the center (which may itself be within 2ft — specified default).
-3. MR end-of-game summary panel: same title/score/text as the DOM end
-   card, mid-room at the room center facing the player (pushed out to
-   0.9m if the player stands near the center), "pull trigger to
-   defend again", 1.5s restart guard against accidental instant
-   restart. Hidden on start/menu/XR exit.
-4. Portals 50% smaller: dome radius 0.495m -> 0.2475m; staging,
-   exit, mouth-probe and wall-clear offsets scaled with it. Escape
-   trigger radius kept at 0.18m (now a larger fraction of the dome,
-   so escaping is no harder). Units (~0.10-0.15m) still fit staging.
-5. Normal projectiles are crisp mini-fireballs: solid pale core,
-   animated shader shell, two tight trailing flame cones, small faint
-   glow; oriented along travel; shorter/tighter ember trail. Hit
-   radius unchanged (0.036 pad), charged fireball unchanged.
-6. Deaths faded in place over ~1.15s (shrink/sink/slump + sparkles).
-   REVERTED in v1.3 at Michael's request — he wants to rethink death
-   presentation and compare against the original instant vaporize.
-
-Offline verification: JS syntax check; extracted-logic tests for
-two-room center/30%/center-default, 30% spot, blocked-nudge 2ft
-minimum, tabletop pile.
-
-## v1.3 (2026-12-26 10:00 PM ET, pushed as 96fd242, live verified)
-
-1. Portals 10% bigger than d48f32f: dome radius 0.2475m -> 0.27225m
-   (still ~45% smaller than v1's 0.495m); staging, exit, mouth-probe,
-   snap/wall-clear/route offsets and debug beacon scaled x1.1.
-   Escape trigger radius unchanged at 0.18m.
-2. Death fade reverted to the original v1 instant vaporize (gold
-   drop, flame+smoke burst, immediate deactivation). All dying-state
-   code removed; Michael to rethink death presentation.
-3. FPS counter always visible upper-right (menu and gameplay): DOM
-   plate in 2D, head-locked twin in XR. Replaces the old in-HUD fps
-   readout (which also showed raider count; the counter is fps only).
-4. Build label always visible upper-left, below the Room debug
-   button: "v1.3 · 2026-12-26 10:00 PM ET" (DOM + head-locked XR
-   twin). Debug panel shifted down in both so it cannot cover it.
-
-Versioning (Michael, 2026-12-26): bump the minor version with every
-commit; bump the major version only when he says so. Each build's
-label carries its build timestamp in Eastern Time.
-
-## v1.4 (2026-12-26 10:07 PM ET, pushed as 5dfc4de, live verified)
-
-- Global white mesh no longer occludes: detected meshes labeled
-  "global mesh" get no depth-only occluder. Labeled object meshes
-  (and any non-global object mesh) still occlude; wall/furniture-top
-  plane occluders unchanged. Global mesh still feeds the debug
-  overlay and the no-floor-plane AABB fallback. Placement, pathing
-  and collision unchanged. Expected effect: raiders/gold visible
-  through geometry only the global mesh covered; slight GPU saving.
-
-## v1.5 (prepared 2026-12-26 10:18 PM ET, NOT yet pushed)
-
-Batch of Michael's tweaks after testing v1.3/v1.4:
-
-1. Tiny cutpurse variant removed (was 12% at 6.7-8.1cm, same stats,
-   read as confusing). All cutpurses now normal size 9.5-11.3cm;
-   slight per-unit height jitter retained for all types.
-2. Big knight brutes (15%, 19.4-23.5cm) are now functionally
-   distinct: +2 HP (5 total) and 20% slower, carrying or not.
-   Size now signals toughness.
-3. Wizard staff body recolored brown -> uniform yellow (0xf2c94c,
-   same as belt/trim); blue orb unchanged.
-4. Speed-buff (haste) sparkles on the buffed unit doubled
-   (~14/s -> ~28/s, longer-lived, brighter mix) and the cast-complete
-   burst enlarged 12 -> 20, so a buffed raider reads at a glance.
-
-## Process rules (Michael, 2026-12-26 — binding)
-
-- Stability first. Quality over speed. Take time, audit carefully.
-- No deploys without Michael's explicit approval of the specific build.
-- Tell Michael what you are about to do before doing it. No silent actions.
-- No fix claims verified only against simulated rooms. Capture Michael's
-  actual room geometry and reproduce offline before shipping placement fixes.
-- One change at a time. Do not regress world-locked, ever.
-- Michael flips Pages source branch himself; no subfolder deploys on main.
-- Before any commit/push permission request, first send Michael a
-  message listing what changed and what is in the build, and wait for
-  his go-ahead; only then trigger the push (and its permission card).
-- Versioning: minor bump every commit, major bump only when Michael
-  says so; build label (upper-left) shows version + ET timestamp.
+- Portal dioramas: still forest window in each portal, independent
+  gold piles, returned units deposit and head back out, no shooting in.
+- Mesh as source of truth + steering; verticality later (climbing,
+  jumping down, cat tube as terrain).
+- Scorch/ash marks and burning deaths.
+- Death presentation rethink (see above).
