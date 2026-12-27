@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-26 (v1.5 live). This file describes the game as it
+Last updated: 2026-12-26 (v1.6 prepared, awaiting push approval). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -34,12 +34,12 @@ from the removed tiny-cutpurse variant.
 | Type | Height | HP | Role |
 |---|---|---|---|
 | Cutpurse (green) | ~10cm | 1 | Fast basic thief. |
-| Knight | ~15cm | 3 | Shield blocks flame head-on; flank or fireball. |
+| Knight | ~15cm | 3 | Shield blocks flame head-on; flank or fireball. Armor darkens and shield cracks accumulate per point of damage. |
 | Knight brute (15% of knights) | 19–24cm | 5 | +2 HP, 20% slower. Size signals toughness. |
-| Wizard | ~14cm | 2 | Support: hastes allies (+55% speed, 3.6s, blue sparkles + beam); levitates gold out personally if nobody to buff. Yellow staff, blue orb. |
+| Wizard | ~14cm | 2 | Support: hastes allies (+55% speed, 3.6s; tight sparkles + 3 bright motes orbiting the buffed unit + beam); levitates gold out personally if nobody to buff. Yellow staff, blue orb. |
 | Dwarf | ~11cm | 2 | Hauler: carries 2 coins (slower when loaded), prefers dropped gold. |
 
-Waves: 6 total, composition escalates (cutpurses from wave 1, knights
+All invaders have eyes (knights: dots on the helm front). Waves: 6 total, composition escalates (cutpurses from wave 1, knights
 2+, dwarves 3+, wizards 4+, surge at 5–6). Active cap rises 18 → 48.
 Spawn director favors the portal the player isn't covering and
 sometimes splits groups across both. A 30s stall failsafe sends
@@ -49,7 +49,10 @@ stragglers fleeing so a wave can never soft-lock.
 
 - Two portal domes (radius 0.272m) on walls, far-left / far-right
   relative to the player (anti-spawn-camp), whole footprint inside the
-  room. The dome interior is shielded: raiders inside can't be shot;
+  room. Placement shifts along walls until the dome/exit is clear of
+  furniture — an unblocked candidate always beats a blocked one; the
+  old best-score placement is only the fallback if every candidate is
+  blocked. The dome interior is shielded: raiders inside can't be shot;
   carriers must cross the dome to the wall face to escape.
 - Hoard: 30% of the way from room center toward the player, at least
   2ft from the player, else the room center. If a suitable table/desk

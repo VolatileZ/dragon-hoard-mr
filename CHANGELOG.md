@@ -4,6 +4,19 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.6 — 2026-12-26 10:39 PM ET (prepared, not yet pushed)
+
+- Haste readability: sparkles tightened to the body; 3 bright motes
+  now orbit the buffed unit.
+- Knight armor shows damage: helm/body darken per point lost, dark
+  crack slashes accumulate on the shield (up to 3). Subtle by design.
+- All invaders have eyes (knights: on the helm front).
+- Portal placement: furniture-unblocked candidates form a hard top
+  tier — the portal shifts along walls until clear; previous
+  best-score placement remains the fallback if all candidates are
+  blocked. (Quarter-circle corner-cut domes considered, rejected as
+  riskier geometry surgery.)
+
 ## v1.5 — 2026-12-26 10:18 PM ET (ee67e5b)
 
 - Tiny cutpurse variant removed (was 12% at 6.7–8.1cm, same stats,

@@ -107,7 +107,7 @@
 <canvas id="gl"></canvas>
 <button id="debugBtn" aria-pressed="false" title="Toggle room-geometry debug overlays (D)">Room debug: off</button>
 <div id="debugPanel" aria-live="polite"></div>
-<div class="plate" id="buildInfo">v1.5</div>
+<div class="plate" id="buildInfo">v1.6</div>
 <div class="plate" id="fpsCounter">— fps</div>
 
 <div class="hud" id="hud" style="display:none">
@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.5";
-var BUILD_TIMESTAMP = "2026-12-26 10:18 PM ET";
+var BUILD_VERSION = "v1.6";
+var BUILD_TIMESTAMP = "2026-12-26 10:39 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2170,11 +2170,29 @@ var SLOTS = {
   orb: partSlot(new THREE.SphereGeometry(1, 10, 8),
     new THREE.MeshBasicMaterial({ color: 0xffffff })),
   sack: partSlot(new THREE.SphereGeometry(1, 10, 8), flatMat()),
+  eyeL: partSlot(new THREE.SphereGeometry(1, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })),
+  eyeR: partSlot(new THREE.SphereGeometry(1, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffffff })),
+  crackA: partSlot(new THREE.BoxGeometry(1, 1, 1), flatMat()),
+  crackB: partSlot(new THREE.BoxGeometry(1, 1, 1), flatMat()),
+  crackC: partSlot(new THREE.BoxGeometry(1, 1, 1), flatMat()),
   shadow: partSlot(new THREE.CircleGeometry(1, 18),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.34,
       depthWrite: false }))
 };
 SLOTS.shadow.renderOrder = 1;
+/* Haste orbiters: 3 bright motes circling a speed-buffed unit, so the
+   buff reads in chaos (sparkles alone got lost). One InstancedMesh,
+   indexed by unit slot; hidden unless hasteT > 0. */
+var hasteOrbiters = new THREE.InstancedMesh(
+  new THREE.SphereGeometry(1, 8, 6),
+  new THREE.MeshBasicMaterial({ color: 0xbdf1ff, transparent: true,
+    opacity: 0.95, depthWrite: false }), MAXU * 3);
+hasteOrbiters.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+hasteOrbiters.frustumCulled = false;
+hasteOrbiters.renderOrder = 6;
+scene.add(hasteOrbiters);
 var dummy = new THREE.Object3D();
 dummy.rotation.order = "YXZ";
 function setPart(slot, idx, x, y, z, rx, ry, rz, sx, sy, sz) {
@@ -2187,6 +2205,11 @@ function setPart(slot, idx, x, y, z, rx, ry, rz, sx, sy, sz) {
 function hidePart(slot, idx) { setPart(slot, idx, 0, -10, 0, 0, 0, 0, 0.0001, 0.0001, 0.0001); }
 function hideUnitParts(idx) {
   for (var k in SLOTS) hidePart(SLOTS[k], idx);
+  for (var o = 0; o < 3; o++) {
+    setPart(hasteOrbiters, idx * 3 + o, 0, -10, 0, 0, 0, 0,
+      0.0001, 0.0001, 0.0001);
+  }
+  hasteOrbiters.instanceMatrix.needsUpdate = true;
 }
 var _col = new THREE.Color();
 function setSlotColor(slot, idx, hex, jitter) {
@@ -2202,7 +2225,7 @@ for (var ui = 0; ui < MAXU; ui++) {
   units.push({
     idx: ui, active: false, type: "cutpurse", state: "idle",
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, h: 0.13, w: 1,
-    hp: 1, phase: rand(0, TAU), speedMul: 1, hasteT: 0,
+    hp: 1, maxHp: 1, phase: rand(0, TAU), speedMul: 1, hasteT: 0,
     carry: [], targetGold: -1, exitPortal: 0, spawnPortal: 0,
     exitX: 0, exitZ: 0, stateT: 0, stunT: 0, immuneT: 0,
     castTarget: -1, castT: 0, throwCd: 0, seed: rand(0, 100),
@@ -2247,6 +2270,25 @@ function paintUnit(u) {
     setSlotColor(SLOTS.staff, i, 0x8a8f98, 0);             // pick handle
     setSlotColor(SLOTS.sack, i, 0x8a5a2b, 0.03);           // belly
   }
+  setSlotColor(SLOTS.eyeL, i, 0x1a1210, 0);
+  setSlotColor(SLOTS.eyeR, i, 0x1a1210, 0);
+  setSlotColor(SLOTS.crackA, i, 0x2b2b30, 0);
+  setSlotColor(SLOTS.crackB, i, 0x2b2b30, 0);
+  setSlotColor(SLOTS.crackC, i, 0x2b2b30, 0);
+  refreshKnightDamage(u);
+}
+/* Knight armor shows damage: helm/body darken a step per point lost.
+   Crack lines themselves are posed in poseUnit by damage stage.
+   Called on paint (reset) and whenever hp drops. */
+function refreshKnightDamage(u) {
+  if (u.type !== "knight") return;
+  var dmg = Math.max(0, (u.maxHp || u.hp) - u.hp);
+  var helm = [0xd4dce6, 0xb9c2cc, 0x9aa4ae, 0x7e8894][Math.min(dmg, 3)];
+  var body = [0xb8c2cc, 0xa2adb8, 0x8b96a1, 0x727d88][Math.min(dmg, 3)];
+  setSlotColor(SLOTS.cyl, u.idx, helm, 0);
+  setSlotColor(SLOTS.body, u.idx, body, 0);
+  setSlotColor(SLOTS.armL, u.idx, body, 0);
+  setSlotColor(SLOTS.armR, u.idx, body, 0);
 }
 
 /* pose one unit into the instanced slots (procedural animation) */
@@ -2336,10 +2378,17 @@ function poseUnit(u, time) {
   var headR = h * 0.155 * (u.type === "dwarf" ? 1.12 : 1);
   var headY = shoulderY + headR * 0.92;
   P(SLOTS.head, 0, headY, bodyR * 0.08, 0, 0, 0, headR, headR * 1.05, headR);
+  var eyeFwd = u.type === "knight" ? headR * 1.14 : headR * 0.88;
+  var eyeR = Math.max(h * 0.016, 0.0022);
+  P(SLOTS.eyeL, -headR * 0.38, headY + headR * 0.14, bodyR * 0.08 + eyeFwd,
+    0, 0, 0, eyeR, eyeR * 1.25, eyeR * 0.6);
+  P(SLOTS.eyeR, headR * 0.38, headY + headR * 0.14, bodyR * 0.08 + eyeFwd,
+    0, 0, 0, eyeR, eyeR * 1.25, eyeR * 0.6);
   // class headgear / props; hide unused slots
   hidePart(SLOTS.cone, i); hidePart(SLOTS.cone2, i); hidePart(SLOTS.cyl, i);
   hidePart(SLOTS.boxA, i); hidePart(SLOTS.boxB, i);
   hidePart(SLOTS.staff, i); hidePart(SLOTS.orb, i);
+  hidePart(SLOTS.crackA, i); hidePart(SLOTS.crackB, i); hidePart(SLOTS.crackC, i);
   if (u.type === "cutpurse") {
     P(SLOTS.cone, 0, headY + headR * 0.55, -headR * 0.25, -0.35, 0, 0,
       headR * 1.25, headR * 2.1, headR * 1.25);                       // hood
@@ -2357,6 +2406,16 @@ function poseUnit(u, time) {
       bodyR * 2.15, h * 0.52 * shieldLift, h * 0.035);                 // shield
     P(SLOTS.orb, -bodyR * 0.35, hipY + bodyH * 0.55, bodyR * 1.72, 0, 0, 0,
       h * 0.045, h * 0.045, h * 0.03);                                 // boss
+    // armor cracks: one dark slash per point of damage (max 3 shown),
+    // on the shield face; subtle, not dramatic
+    var dmgStage = Math.max(0, (u.maxHp || u.hp) - u.hp);
+    var crackZ = bodyR * 1.55 + h * 0.022;
+    if (dmgStage >= 1) P(SLOTS.crackA, -bodyR * 0.75, hipY + bodyH * 0.72,
+      crackZ, 0.10, 0, 0.7, h * 0.014, h * 0.20, h * 0.012);
+    if (dmgStage >= 2) P(SLOTS.crackB, bodyR * 0.05, hipY + bodyH * 0.40,
+      crackZ, 0.10, 0, -0.55, h * 0.014, h * 0.24, h * 0.012);
+    if (dmgStage >= 3) P(SLOTS.crackC, -bodyR * 0.30, hipY + bodyH * 0.55,
+      crackZ, 0.10, 0, 1.15, h * 0.012, h * 0.30, h * 0.012);
   } else if (u.type === "wizard") {
     P(SLOTS.cyl, 0, headY + headR * 0.72, 0, 0.06, 0, 0.05,
       headR * 1.95, h * 0.022, headR * 1.95);                          // brim
@@ -2393,6 +2452,22 @@ function poseUnit(u, time) {
   setPart(SLOTS.shadow, i, u.x, layout.floorY + 0.008, u.z, -Math.PI / 2, 0, 0,
     shScale, shScale, 1);
   u.headY = cy + headY;
+  // haste orbiters: bright motes circling tight around the buffed unit
+  for (var oi = 0; oi < 3; oi++) {
+    if (u.hasteT > 0) {
+      var oa = time * 6.5 + u.seed + oi * (TAU / 3);
+      var orad = bodyR * 2.0 + h * 0.03;
+      setPart(hasteOrbiters, i * 3 + oi,
+        u.x + Math.cos(oa) * orad,
+        cy + hipY + bodyH * (0.45 + 0.30 * Math.sin(oa * 2 + oi)),
+        u.z + Math.sin(oa) * orad,
+        0, 0, 0, h * 0.045, h * 0.045, h * 0.045);
+    } else {
+      setPart(hasteOrbiters, i * 3 + oi, 0, -10, 0, 0, 0, 0,
+        0.0001, 0.0001, 0.0001);
+    }
+  }
+  hasteOrbiters.instanceMatrix.needsUpdate = true;
 }
 
 /* ---------------- gold pieces (pooled, instanced) ---------------- */
@@ -2509,6 +2584,7 @@ function spawnUnit(type, portalIdx, stagingDelay) {
       u.h = rand(0.194, 0.235);   // big brute: +2 HP, 20% slower (unitSpeed)
       u.hp += 2;
     }
+    u.maxHp = u.hp;
     u.w = type === "dwarf" ? 1.45 : (type === "knight" ? 1.18 : 1.0);
     var p = layout.portals[portalIdx];
     var dir = layout.portalDirs[portalIdx];
@@ -2735,6 +2811,7 @@ function hitUnit(u, dmg, fromX, fromZ) {
   if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) return false;   // portal shield protects
   u.hp -= dmg;
   if (u.hp <= 0) { vaporizeUnit(u); return true; }
+  refreshKnightDamage(u);
   dropCarriedGold(u, 0.8);
   // knockback shove away from the shot
   var dx = u.x - fromX, dz = u.z - fromZ, dl = Math.hypot(dx, dz) || 1;
@@ -2900,11 +2977,13 @@ function updateUnit(u, dt) {
   u.stateT += dt;
   if (u.hasteT > 0) {
     u.hasteT -= dt;
-    // speed-buff sparkles: dense enough to read at a glance (v1.5)
-    if (Math.random() < dt * 28) {
-      spawnParticle(u.x + rand(-0.06, 0.06), u.y + rand(0, u.h * 1.1), u.z + rand(-0.06, 0.06),
-        rand(-0.04, 0.04), rand(0.30, 0.48), rand(-0.04, 0.04),
-        rand(0.45, 0.70), Math.random() < 0.35 ? 0xd6f2ff : 0x7ad0ff, 0.3, 1);
+    // speed-buff sparkles: tight to the body; orbiting motes (poseUnit)
+    // carry the at-a-glance readability
+    if (Math.random() < dt * 22) {
+      spawnParticle(u.x + rand(-0.028, 0.028), u.y + rand(0, u.h * 0.95),
+        u.z + rand(-0.028, 0.028),
+        rand(-0.015, 0.015), rand(0.22, 0.36), rand(-0.015, 0.015),
+        rand(0.35, 0.55), Math.random() < 0.35 ? 0xd6f2ff : 0x7ad0ff, 0.3, 1);
     }
   }
   if (u.immuneT > 0) u.immuneT -= dt;
@@ -3407,6 +3486,7 @@ function explode(pos) {
     var dmg = fall > 0.55 ? 2 : 1;
     u.hp -= dmg;
     if (u.hp <= 0) { vaporizeUnit(u); continue; }
+    refreshKnightDamage(u);
     var inv = 1 / (d || 0.05);
     var push = (2.34 * fall + 0.63) / TYPES[u.type].mass;
     if (shielded) push *= 0.45;
@@ -4231,6 +4311,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   var R = CFG.portalRadius;
   var desiredPlayerDist = Math.hypot(desired.x - playerPos.x, desired.z - playerPos.z);
   var best = null, bestScore = 1e9;
+  var bestClear = null, bestClearScore = 1e9;  // furniture-unblocked tier
   for (var e = 0; e < edges.length; e++) {
     var ed = edges[e];
     var ex = ed.bx - ed.ax, ez = ed.bz - ed.az;
@@ -4277,10 +4358,15 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         }
         if (inx * (hoard.x - px) + inz * (hoard.z - pz) < 0) score += 0.9;
         if (len < R * 2) score += (R * 2 - len) * 0.6;  // short notch wall
+        // furniture probes across the dome footprint + exit landing:
+        // spawn strip, dome body, diameter ends, exit
+        var tx2 = -inz, tz2 = inx;
         var probes = [
           [px + inx * 0.099, pz + inz * 0.099],
-          [px + inx * 0.209 - inz * 0.154, pz + inz * 0.209 + inx * 0.154],
-          [px + inx * 0.209 + inz * 0.154, pz + inz * 0.209 - inx * 0.154],
+          [px + inx * 0.209 + tx2 * 0.154, pz + inz * 0.209 + tz2 * 0.154],
+          [px + inx * 0.209 - tx2 * 0.154, pz + inz * 0.209 - tz2 * 0.154],
+          [px + inx * 0.08 + tx2 * R * 0.8, pz + inz * 0.08 + tz2 * R * 0.8],
+          [px + inx * 0.08 - tx2 * R * 0.8, pz + inz * 0.08 - tz2 * R * 0.8],
           [px + inx * (R + 0.176), pz + inz * (R + 0.176)]
         ];
         var blocked = 0;
@@ -4289,16 +4375,23 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         }
         var effScore = score + blocked * 2.5 + ed.src +
           (fullFace ? 0 : 0.55);
-        if (effScore < bestScore) {
-          bestScore = effScore;
-          best = {
-            pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
-            dir: new THREE.Vector3(inx, 0, inz)
-          };
+        var cand = {
+          pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
+          dir: new THREE.Vector3(inx, 0, inz)
+        };
+        if (effScore < bestScore) { bestScore = effScore; best = cand; }
+        // Unblocked tier (Michael, v1.6): a portal whose dome/exit is
+        // clear of furniture always beats a blocked one — the search
+        // samples along every wall, i.e. it shifts the portal over
+        // until it is not blocked. Only if NO clear candidate exists
+        // anywhere does the old best-score (possibly blocked) win.
+        if (blocked === 0 && effScore < bestClearScore) {
+          bestClearScore = effScore; bestClear = cand;
         }
       }
     }
   }
+  if (bestClear) return bestClear;
   if (best) return best;
   // No boundary spot passed: stand the dome fully inside the room,
   // at the spot nearest the desired one that passes the SAME
