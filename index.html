@@ -27,7 +27,12 @@
   #breathBar { height:9px; border-radius:5px; background:rgba(255,255,255,.14); overflow:hidden; margin-top:3px; }
   #breathFill { height:100%; width:100%; border-radius:5px;
     background:linear-gradient(90deg,#ff5722,#ffb74d,#ffe082); transition:width .08s linear; }
-  #fps { font-size:11px; color:#c9b294; font-variant-numeric:tabular-nums; }
+  #fpsCounter { position:fixed; z-index:60; right:12px; pointer-events:none;
+    top:max(env(safe-area-inset-top,0px),10px);
+    font-size:12px; color:#e8d5b5; font-variant-numeric:tabular-nums; }
+  #buildInfo { position:fixed; z-index:60; left:12px; pointer-events:none;
+    top:calc(max(env(safe-area-inset-top,0px),10px) + 46px);
+    font-size:12px; color:#e8d5b5; font-variant-numeric:tabular-nums; }
   #banner { position:fixed; left:50%; top:16%; transform:translate(-50%,-50%); z-index:6; pointer-events:none;
     font-family: Georgia, "Times New Roman", serif; font-size:clamp(26px,6vw,52px); font-weight:700;
     color:#ffe082; text-shadow:0 2px 18px rgba(255,110,0,.65), 0 1px 2px #000; opacity:0; transition:opacity .35s;
@@ -83,7 +88,7 @@
   #debugBtn[aria-pressed="true"] { background:rgba(14,90,110,.92); color:#ffffff;
     box-shadow:0 0 0 2px rgba(94,220,255,.45); }
   #debugPanel { position:fixed; z-index:59; left:12px;
-    top:calc(max(env(safe-area-inset-top,0px),10px) + 46px);
+    top:calc(max(env(safe-area-inset-top,0px),10px) + 92px);
     width:min(430px,calc(100vw - 24px)); max-height:62vh; overflow:auto; display:none;
     background:rgba(6,20,28,.88); border:1px solid rgba(94,220,255,.5); border-radius:10px;
     padding:10px 13px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px;
@@ -102,6 +107,8 @@
 <canvas id="gl"></canvas>
 <button id="debugBtn" aria-pressed="false" title="Toggle room-geometry debug overlays (D)">Room debug: off</button>
 <div id="debugPanel" aria-live="polite"></div>
+<div class="plate" id="buildInfo">v1.3</div>
+<div class="plate" id="fpsCounter">— fps</div>
 
 <div class="hud" id="hud" style="display:none">
   <div class="plate" id="stats">
@@ -113,7 +120,6 @@
   <div id="rightHud">
     <div class="plate" id="breathWrap"><label>Dragon breath</label>
       <div id="breathBar"><div id="breathFill"></div></div></div>
-    <div class="plate" id="fps">— fps</div>
   </div>
 </div>
 
@@ -193,6 +199,14 @@ function angLerp(a, b, t) {
 }
 function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
 
+/* Build identity, shown upper-left in 2D and head-locked in XR.
+   Versioning (Michael, 2026-12-26): bump the minor version with
+   every commit; bump the major version only when he says so.
+   Timestamp is when this build was made, Eastern Time. */
+var BUILD_VERSION = "v1.3";
+var BUILD_TIMESTAMP = "2026-12-26 10:00 PM ET";
+var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
+
 /* ---------------- tuning ---------------- */
 /* World scale: every gameplay object (units, portals, gold,
    projectiles, effects and their interaction radii/speeds) is 10%
@@ -202,7 +216,7 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
 var WS = 0.9;
 var CFG = {
   maxUnits: 56, goldCount: 30, wavesTotal: 6,
-  portalRadius: 0.2475,             // shield dome radius (50% smaller than v1's 0.495)
+  portalRadius: 0.27225,            // shield dome radius (v1 0.495 -> halved -> +10%)
   breathMax: 100, flameCost: 3, fireballCost: 20, breathRegen: 26, // per sec, generous
   holdMs: 500, flameSpeed: 13.5, fireballSpeed: 4.86, fireballGrav: -3.24,
   blastRadius: 0.351,               // explosion radius (was 0.39)
@@ -529,7 +543,7 @@ function makePortal(color) {
     new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
   disc.position.z = 0.015; disc.renderOrder = 7; grp.add(disc);
   var ring = new THREE.Mesh(
-    new THREE.TorusGeometry(CFG.portalRadius * 0.96, 0.0072, 8, 44, Math.PI),
+    new THREE.TorusGeometry(CFG.portalRadius * 0.96, 0.0079, 8, 44, Math.PI),
     new THREE.MeshStandardMaterial({ color: 0x2a2a33, emissive: color, emissiveIntensity: 1.4,
       roughness: 0.4, metalness: 0.6 }));
   ring.position.z = 0.025; grp.add(ring);
@@ -729,7 +743,7 @@ function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
     if (segmentCrossesWall(playerPos.x, playerPos.z,
         targets[i][0], targets[i][1], yLow, yHigh, 0.07)) return false;
   }
-  var ex = px + inx * (R + 0.16), ez = pz + inz * (R + 0.16);
+  var ex = px + inx * (R + 0.176), ez = pz + inz * (R + 0.176);
   if (segmentCrossesWall(ex, ez, hoard.x, hoard.z, yLow, yHigh, 0.07)) return false;
   // the dome itself must not be sliced by a wall through its footprint
   if (segmentCrossesWall(px + inx * 0.04, pz + inz * 0.04, ex, ez,
@@ -1235,7 +1249,7 @@ function rebuildDebugStatic() {
     // height, visible even if the portal ended up in another room.
     debugStaticGroup.add(debugTube(layout.portals[pi].x, fy, layout.portals[pi].z,
       layout.portals[pi].x, fy + 1.7, layout.portals[pi].z, 0.016, portalCols[pi]));
-    debugStaticGroup.add(debugSphere(layout.portals[pi].x, fy + 0.30,
+    debugStaticGroup.add(debugSphere(layout.portals[pi].x, fy + 0.33,
       layout.portals[pi].z, 0.10, portalCols[pi]));
   }
   if (typeof xrState !== "undefined" && xrState.playerPos) {
@@ -1392,6 +1406,48 @@ function toggleDebug(force) {
   if (typeof AudioSys !== "undefined") AudioSys.init();
 }
 debugBtnEl.addEventListener("click", function () { toggleDebug(); });
+
+/* Always-visible corner overlays: build version + timestamp upper
+   left, FPS counter upper right. DOM in 2D; head-locked twins in XR
+   (DOM is not visible there). Visible in menu and gameplay alike. */
+document.getElementById("buildInfo").textContent = BUILD_LABEL;
+var buildCanvas = document.createElement("canvas");
+buildCanvas.width = 640; buildCanvas.height = 92;
+var buildTex = new THREE.CanvasTexture(buildCanvas);
+buildTex.colorSpace = THREE.SRGBColorSpace;
+var buildMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.060),
+  new THREE.MeshBasicMaterial({ map: buildTex, transparent: true,
+    depthTest: false, depthWrite: false }));
+buildMesh.renderOrder = 40; buildMesh.visible = false; buildMesh.frustumCulled = false;
+scene.add(buildMesh);
+var fpsCanvas = document.createElement("canvas");
+fpsCanvas.width = 320; fpsCanvas.height = 92;
+var fpsTex = new THREE.CanvasTexture(fpsCanvas);
+fpsTex.colorSpace = THREE.SRGBColorSpace;
+var fpsMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.21, 0.060),
+  new THREE.MeshBasicMaterial({ map: fpsTex, transparent: true,
+    depthTest: false, depthWrite: false }));
+fpsMesh.renderOrder = 40; fpsMesh.visible = false; fpsMesh.frustumCulled = false;
+scene.add(fpsMesh);
+function drawCornerPlate(canvas, tex, text) {
+  var g = canvas.getContext("2d");
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = "rgba(24,12,6,0.72)";
+  g.beginPath(); g.roundRect(4, 4, canvas.width - 8, canvas.height - 8, 18); g.fill();
+  g.strokeStyle = "rgba(255,183,77,0.45)"; g.lineWidth = 3; g.stroke();
+  g.fillStyle = "#e8d5b5"; g.font = "bold 40px sans-serif";
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
+  tex.needsUpdate = true;
+}
+drawCornerPlate(buildCanvas, buildTex, BUILD_LABEL);
+var fpsShown = -1;
+function setFpsDisplay(fps) {
+  if (fps === fpsShown) return;
+  fpsShown = fps;
+  document.getElementById("fpsCounter").textContent = fps + " fps";
+  drawCornerPlate(fpsCanvas, fpsTex, fps + " fps");
+}
 drawDebugButton();
 rebuildDebugStatic();
 var _dbgCamPos = new THREE.Vector3(), _dbgCamQuat = new THREE.Quaternion();
@@ -1400,6 +1456,8 @@ function positionDebugSprites() {
   var inXR = typeof G !== "undefined" && G.inXR;
   debugBtnMesh.visible = inXR;
   debugPanelMesh.visible = inXR && debugOn;
+  buildMesh.visible = inXR;
+  fpsMesh.visible = inXR;
   // Shift the whole room-geometry overlay slightly toward the player
   // (and a touch up) so it floats just off the real walls/floor
   // instead of clipping/z-fighting into them. The far wall's overlay
@@ -1427,9 +1485,15 @@ function positionDebugSprites() {
   _dbgOff.set(-0.50, 0.36, -1.30).applyQuaternion(_dbgCamQuat);
   debugBtnMesh.position.copy(_dbgCamPos).add(_dbgOff);
   debugBtnMesh.quaternion.copy(_dbgCamQuat);
-  _dbgOff.set(-0.35, -0.02, -1.30).applyQuaternion(_dbgCamQuat);
+  _dbgOff.set(-0.35, -0.08, -1.30).applyQuaternion(_dbgCamQuat);
   debugPanelMesh.position.copy(_dbgCamPos).add(_dbgOff);
   debugPanelMesh.quaternion.copy(_dbgCamQuat);
+  _dbgOff.set(-0.50, 0.27, -1.30).applyQuaternion(_dbgCamQuat);
+  buildMesh.position.copy(_dbgCamPos).add(_dbgOff);
+  buildMesh.quaternion.copy(_dbgCamQuat);
+  _dbgOff.set(0.55, 0.36, -1.30).applyQuaternion(_dbgCamQuat);
+  fpsMesh.position.copy(_dbgCamPos).add(_dbgOff);
+  fpsMesh.quaternion.copy(_dbgCamQuat);
 }
 /* does this controller ray hit the in-world debug button? */
 var _dbgHit = new THREE.Vector3(), _dbgAxis = new THREE.Vector3();
@@ -2188,13 +2252,10 @@ function paintUnit(u) {
 /* pose one unit into the instanced slots (procedural animation) */
 function poseUnit(u, time) {
   var i = u.idx, h = u.h, w = u.w;
-  var deathK = u.state === "dying" ? clamp(u.stateT / DEATH_DUR, 0, 1) : 0;
-  if (deathK > 0) h *= 1 - 0.5 * deathK;   // fade by shrinking in place
   var fx = Math.sin(u.yaw), fz = Math.cos(u.yaw);       // forward
   var rx = Math.cos(u.yaw), rz = -Math.sin(u.yaw);      // right
   var speed2 = u.vx * u.vx + u.vz * u.vz;
-  var moving = speed2 > 0.002 && u.state !== "stunned" &&
-    u.state !== "launched" && u.state !== "dying";
+  var moving = speed2 > 0.002 && u.state !== "stunned" && u.state !== "launched";
   var runRate = u.type === "cutpurse" ? 11 : (u.type === "knight" ? 7.5 : 9);
   // phase advances on render-frame time (pose runs per frame, sim steps
   // may run 0-2x per frame), so the gait stays even at 60/72/90 Hz
@@ -2217,13 +2278,10 @@ function poseUnit(u, time) {
     bob = 0; baseY = u.y;
   } else if (u.state === "launched") {
     tumbleRx = u.tumble; tumbleRz = u.tumble * 0.6;
-  } else if (u.state === "dying") {
-    tumbleRx = -0.55 * deathK;   // slump backward while fading
-    bob = 0;
   } else if (u.state === "pickup") {
     lean = 0.55 * Math.sin(clamp(u.stateT / 0.45, 0, 1) * Math.PI);
   }
-  var cy = baseY + liftY - deathK * u.h * 0.22;   // sink as it fades
+  var cy = baseY + liftY;
   function P(slot, ox, oy, oz, prx, pry, prz, sx, sy, sz) {
     // local offset (right, up, forward) -> world; part pitch/roll in unit frame
     var wx = u.x + rx * ox + fx * oz;
@@ -2428,9 +2486,7 @@ function groundYAt(x, z, fromY) {
 }
 function activeUnits() {
   var n = 0;
-  // dying units are visual only: they must not hold up wave end
-  for (var i = 0; i < units.length; i++)
-    if (units[i].active && units[i].state !== "dying") n++;
+  for (var i = 0; i < units.length; i++) if (units[i].active) n++;
   return n;
 }
 function spawnUnit(type, portalIdx, stagingDelay) {
@@ -2454,19 +2510,19 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     var dir = layout.portalDirs[portalIdx];
     // emerge from the semicircular portal on the wall: just inside the
     // dome, offset along the wall, visible there while staging
-    var lat = rand(-0.068, 0.068);
-    u.x = p.x + dir.x * 0.041 - dir.z * lat;
-    u.z = p.z + dir.z * 0.041 + dir.x * lat;
-    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.045, 0.04);
+    var lat = rand(-0.075, 0.075);
+    u.x = p.x + dir.x * 0.045 - dir.z * lat;
+    u.z = p.z + dir.z * 0.045 + dir.x * lat;
+    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.050, 0.04);
     u.x = spawnPt.x; u.z = spawnPt.z;
     u.y = layout.floorY;
     // exit point: fan out through the dome's floor perimeter, staying
     // within the room-side hemisphere
     var baseAng = Math.atan2(dir.x, dir.z);
     var exitAng = baseAng + rand(-0.75, 0.75);
-    u.exitX = p.x + Math.sin(exitAng) * (CFG.portalRadius + 0.153);
-    u.exitZ = p.z + Math.cos(exitAng) * (CFG.portalRadius + 0.153);
-    var exitPt = clampPointToRoom({ x: u.exitX, z: u.exitZ }, 0.055, 0.09);
+    u.exitX = p.x + Math.sin(exitAng) * (CFG.portalRadius + 0.168);
+    u.exitZ = p.z + Math.cos(exitAng) * (CFG.portalRadius + 0.168);
+    var exitPt = clampPointToRoom({ x: u.exitX, z: u.exitZ }, 0.061, 0.09);
     u.exitX = exitPt.x; u.exitZ = exitPt.z;
     u.yaw = exitAng;
     u.lastX = u.x; u.lastZ = u.z; u.stuckT = 0; u.pathUntil = 0;
@@ -2651,26 +2707,15 @@ function spawnAttract() {
 }
 
 /* ---------------- damage / stun / launch ---------------- */
-/* Death: fade in place over ~1.15s amid sparkles instead of vanishing
-   instantly. The unit is out of play from the first frame (gold
-   dropped, not targetable/hittable, not counted for wave end); only
-   the shrinking, sinking, sparkle-wreathed body lingers. */
-var DEATH_DUR = 1.15;
 function vaporizeUnit(u) {
-  if (u.state === "dying") return;
   dropCarriedGold(u, 0.5);
-  if (u.targetGold >= 0 && gold[u.targetGold].claimedBy === u.idx) {
-    gold[u.targetGold].claimedBy = -1;
-  }
-  u.targetGold = -1; u.castTarget = -1;
-  u.state = "dying"; u.stateT = 0;
-  u.vx *= 0.25; u.vz *= 0.25; u.vy = 0;
-  burst(u.x, u.y + u.h * 0.55, u.z, 12, 0.45, 0.55, FLAME_COLORS, 1.2, 0.3);
+  burst(u.x, u.y + u.h * 0.55, u.z, 17, 0.6, 0.65, FLAME_COLORS, 1.4, 0.3);
+  burst(u.x, u.y + u.h * 0.55, u.z, 6, 0.3, 0.9, [0x9a9a9a, 0x6a6a6a], 0.9, 0.2);
   AudioSys.vaporize();
   G.vaporized++;
+  deactivateUnit(u);
 }
 function stunUnit(u, duration, dropGold) {
-  if (u.state === "dying") return;
   if (u.immuneT > 0) duration *= 0.35;                 // diminishing returns
   if (dropGold) dropCarriedGold(u, 0.65);
   if (u.targetGold >= 0 && gold[u.targetGold].claimedBy === u.idx) {
@@ -2682,7 +2727,7 @@ function stunUnit(u, duration, dropGold) {
 }
 /* solid unblocked hit: drop gold, hurt, maybe vaporize */
 function hitUnit(u, dmg, fromX, fromZ) {
-  if (!u.active || u.state === "dying" || u.state === "staging" && pointInShield(u.x, u.y + 0.1, u.z) >= 0) return false;
+  if (!u.active || u.state === "staging" && pointInShield(u.x, u.y + 0.1, u.z) >= 0) return false;
   if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) return false;   // portal shield protects
   u.hp -= dmg;
   if (u.hp <= 0) { vaporizeUnit(u); return true; }
@@ -2695,7 +2740,6 @@ function hitUnit(u, dmg, fromX, fromZ) {
   return true;
 }
 function launchUnit(u, vx, vy, vz) {
-  if (u.state === "dying") return;
   if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) return;
   dropCarriedGold(u, 0.9);
   if (u.targetGold >= 0 && gold[u.targetGold].claimedBy === u.idx) {
@@ -3103,25 +3147,6 @@ function updateUnit(u, dt) {
       }
       break;
     }
-    case "dying": {
-      u.vx *= Math.max(0, 1 - dt * 6); u.vz *= Math.max(0, 1 - dt * 6);
-      u.x += u.vx * dt; u.z += u.vz * dt;
-      // sparkles wreathe the fading body, denser early, rising gently
-      var sparkRate = 34 * (1 - u.stateT / DEATH_DUR) + 8;
-      if (Math.random() < dt * sparkRate) {
-        spawnParticle(u.x + rand(-0.045, 0.045),
-          u.y + rand(0, u.h * 1.05), u.z + rand(-0.045, 0.045),
-          rand(-0.05, 0.05), rand(0.08, 0.30), rand(-0.05, 0.05),
-          rand(0.35, 0.75),
-          [0xffe082, 0xffd34d, 0xfff3b0, 0xff9a2e][randi(0, 3)], 0.25, 1.2);
-      }
-      if (u.stateT >= DEATH_DUR) {
-        burst(u.x, u.y + u.h * 0.4, u.z, 8, 0.3, 0.5,
-          [0xffe082, 0xff9a2e, 0x9a9a9a], 0.6, 0.25);
-        deactivateUnit(u);
-      }
-      break;
-    }
     default: integrateUnit(u, dt);
   }
 }
@@ -3184,10 +3209,10 @@ function doRelayThrow(u) {
 function separateUnits(dt) {
   for (var i = 0; i < units.length; i++) {
     var a = units[i];
-    if (!a.active || a.state === "launched" || a.state === "staging" || a.state === "dying") continue;
+    if (!a.active || a.state === "launched" || a.state === "staging") continue;
     for (var j = i + 1; j < units.length; j++) {
       var b = units[j];
-      if (!b.active || b.state === "launched" || b.state === "staging" || b.state === "dying") continue;
+      if (!b.active || b.state === "launched" || b.state === "staging") continue;
       var dx = b.x - a.x, dz = b.z - a.z;
       var rr = 0.077 + (a.h + b.h) * 0.16;
       var d2 = dx * dx + dz * dz;
@@ -3364,7 +3389,7 @@ function explode(pos) {
   var R = CFG.blastRadius;
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
-    if (!u.active || u.state === "attract" || u.state === "dying") continue;
+    if (!u.active || u.state === "attract") continue;
     var dx = u.x - pos.x, dy = (u.y + u.h * 0.5) - pos.y, dz = u.z - pos.z;
     var d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (d > R + u.h * 0.3) continue;
@@ -3405,7 +3430,7 @@ function segmentHitUnit(a, b, pad) {
   var abLen2 = abx * abx + aby * aby + abz * abz || 1e-6;
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
-    if (!u.active || u.state === "attract" || u.state === "dying") continue;
+    if (!u.active || u.state === "attract") continue;
     if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) continue;
     // two spheres: body + head (generous hitbox for tiny targets)
     for (var s = 0; s < 2; s++) {
@@ -4100,7 +4125,7 @@ function portalFootprintClear(px, pz, inx, inz) {
   }
   // dome center and the spawn strip: strictly inside, no tolerance
   if (!inside(px + inx * 0.04, pz + inz * 0.04, true)) return false;
-  for (var lat = -0.20; lat <= 0.201; lat += 0.10) {
+  for (var lat = -0.22; lat <= 0.221; lat += 0.11) {
     if (!inside(px + inx * 0.08 + tx * lat, pz + inz * 0.08 + tz * lat, true)) return false;
     if (!inside(px + inx * 0.16 + tx * lat, pz + inz * 0.16 + tz * lat, true)) return false;
   }
@@ -4135,7 +4160,7 @@ function portalFootprintClear(px, pz, inx, inz) {
 function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
   if (!layout.floorPoly || layout.floorPoly.length < 3) return true;
   var R = CFG.portalRadius;
-  var ex = px + inx * (R + 0.16), ez = pz + inz * (R + 0.16);
+  var ex = px + inx * (R + 0.176), ez = pz + inz * (R + 0.176);
   var tx = -inz, tz = inx;
   // sightlines to the dome center AND both diameter endpoints, so a
   // dome mostly hidden inside a closet alcove does not pass on its
@@ -4246,10 +4271,10 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         if (inx * (hoard.x - px) + inz * (hoard.z - pz) < 0) score += 0.9;
         if (len < R * 2) score += (R * 2 - len) * 0.6;  // short notch wall
         var probes = [
-          [px + inx * 0.09, pz + inz * 0.09],
-          [px + inx * 0.19 - inz * 0.14, pz + inz * 0.19 + inx * 0.14],
-          [px + inx * 0.19 + inz * 0.14, pz + inz * 0.19 - inx * 0.14],
-          [px + inx * (R + 0.16), pz + inz * (R + 0.16)]
+          [px + inx * 0.099, pz + inz * 0.099],
+          [px + inx * 0.209 - inz * 0.154, pz + inz * 0.209 + inx * 0.154],
+          [px + inx * 0.209 + inz * 0.154, pz + inz * 0.209 - inx * 0.154],
+          [px + inx * (R + 0.176), pz + inz * (R + 0.176)]
         ];
         var blocked = 0;
         for (var q = 0; q < probes.length; q++) {
@@ -4634,7 +4659,7 @@ function maybeReplaceLayout() {
     // outline spans it — that layout is invalid and re-placed
     if (!portalWallClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
           layout.hoard, xrState.playerPos)) invalid = true;
-    if (pointInObstacle(pp.x + pd.x * 0.14, pp.z + pd.z * 0.14, 0.09)) invalid = true;
+    if (pointInObstacle(pp.x + pd.x * 0.154, pp.z + pd.z * 0.154, 0.09)) invalid = true;
   }
   // an invalid layout (portal outside / hidden behind the notch) is
   // re-placed whenever refined geometry reveals it; merely
@@ -5210,11 +5235,7 @@ function animate(nowMs, frame) {
     fpsTimer += dt;
     if (fpsTimer > 0.5) {
       fpsTimer = 0;
-      var fpsEl = document.getElementById("fps");
-      if (fpsEl) {
-        fpsEl.textContent = Math.round(1000 / Math.max(1, frameEma)) + " fps · " +
-          G.activeCount + " raiders" + (qualityLevel ? " · q" + qualityLevel : "");
-      }
+      setFpsDisplay(Math.round(1000 / Math.max(1, frameEma)));
       document.getElementById("breathFill").style.width =
         clamp(G.breath / CFG.breathMax * 100, 0, 100) + "%";
     }

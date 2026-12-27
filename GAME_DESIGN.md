@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design & State
 
-Last updated: 2026-12-26 (night, v1 tagged; six post-v1 updates prepared, awaiting Michael's push approval; read this first in any new thread)
+Last updated: 2026-12-26 (night, v1.3 prepared, awaiting Michael's push approval; read this first in any new thread)
 
 ## The game
 
@@ -148,10 +148,10 @@ in play.
 - Scorch/ash marks and burning deaths (post-v0 attempts; not on main,
   not re-requested).
 
-## Post-v1 updates (prepared 2026-12-26 night, NOT yet pushed)
+## Post-v1 updates (pushed 2026-12-26 night as d48f32f, live verified)
 
-Michael requested, Kit implemented locally on top of v1, awaiting his
-go-ahead per process rules:
+Michael requested, Kit implemented on top of v1, pushed after his
+go-ahead, live Pages hash verified:
 
 1. Units 10% smaller (heights, special scout/brute ranges, collision
    radii; speeds unchanged).
@@ -174,15 +174,33 @@ go-ahead per process rules:
    animated shader shell, two tight trailing flame cones, small faint
    glow; oriented along travel; shorter/tighter ember trail. Hit
    radius unchanged (0.036 pad), charged fireball unchanged.
-6. Deaths fade in place over ~1.15s: gold drops immediately, body
-   shrinks/sinks/slumps amid rising sparkles, then a small final
-   burst. Dying units are out of play (not hittable/targetable, not
-   counted for wave end).
+6. Deaths faded in place over ~1.15s (shrink/sink/slump + sparkles).
+   REVERTED in v1.3 at Michael's request — he wants to rethink death
+   presentation and compare against the original instant vaporize.
 
 Offline verification: JS syntax check; extracted-logic tests for
 two-room center/30%/center-default, 30% spot, blocked-nudge 2ft
-minimum, tabletop pile. No headset verification yet; visual changes
-(projectile look, death fade, end panel) especially need his eyes.
+minimum, tabletop pile.
+
+## v1.3 (prepared 2026-12-26 10:00 PM ET, NOT yet pushed)
+
+1. Portals 10% bigger than d48f32f: dome radius 0.2475m -> 0.27225m
+   (still ~45% smaller than v1's 0.495m); staging, exit, mouth-probe,
+   snap/wall-clear/route offsets and debug beacon scaled x1.1.
+   Escape trigger radius unchanged at 0.18m.
+2. Death fade reverted to the original v1 instant vaporize (gold
+   drop, flame+smoke burst, immediate deactivation). All dying-state
+   code removed; Michael to rethink death presentation.
+3. FPS counter always visible upper-right (menu and gameplay): DOM
+   plate in 2D, head-locked twin in XR. Replaces the old in-HUD fps
+   readout (which also showed raider count; the counter is fps only).
+4. Build label always visible upper-left, below the Room debug
+   button: "v1.3 · 2026-12-26 10:00 PM ET" (DOM + head-locked XR
+   twin). Debug panel shifted down in both so it cannot cover it.
+
+Versioning (Michael, 2026-12-26): bump the minor version with every
+commit; bump the major version only when he says so. Each build's
+label carries its build timestamp in Eastern Time.
 
 ## Process rules (Michael, 2026-12-26 — binding)
 
@@ -196,3 +214,5 @@ minimum, tabletop pile. No headset verification yet; visual changes
 - Before any commit/push permission request, first send Michael a
   message listing what changed and what is in the build, and wait for
   his go-ahead; only then trigger the push (and its permission card).
+- Versioning: minor bump every commit, major bump only when Michael
+  says so; build label (upper-left) shows version + ET timestamp.
