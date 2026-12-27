@@ -22,7 +22,14 @@ Current game state: GAME_DESIGN.md. History: CHANGELOG.md.
 - Fix: your own gold pile getting blown away by your own secondary
   fire (fireball blast scattering hoard gold).
 - Verticality (climbing, jumping down, cat tube as terrain, flying
-  units interacting with furniture heights).
+  units interacting with furniture heights). NOTE (2026-12-27):
+  current movement is floor-plane only — units steer/collide in XZ,
+  y is a single ground height per XZ (floor, or obstacle top when
+  already up there; gravity handles falling off). Footprint-polygon
+  colliders (v2.3) are solid prisms bottom..top with one height per
+  XZ: no ledges, no under-vs-on-top distinction, no climbable
+  surfaces or nav graph. Verticality means revisiting this system,
+  not just adding a climb animation.
 - More levels (beyond the current 6 waves).
 - Unit overview UI (roster/encyclopedia of invader types).
 - Enemy win celebrations (raiders celebrate when the hoard is empty).
