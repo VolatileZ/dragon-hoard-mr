@@ -648,7 +648,7 @@ var room = {
   planeRecords: new Map(), meshRecords: new Map(),
   planeLabels: {}, meshLabels: {},
   enabledFeatures: [], captureRequested: false,
-  geometryAtMs: 0, lastRebuildMs: 0, note: ""
+  geometryAtMs: 0, lastRebuildMs: 0, rebuildPending: false, note: ""
 };
 function pointInPoly(x, z, poly) {
   var inside = false;
@@ -694,6 +694,7 @@ function polyCentroid(poly) {
 }
 function polyEdgeDist(x, z, poly) {
   var best = 1e9, near = null, edge = null;
+  if (!poly || poly.length < 2 || !isFinite(x + z)) return { d: 1e9, cx: x, cz: z, t: 0, edge: null };
   for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     var r = distToSegment(x, z, poly[j].x, poly[j].z, poly[i].x, poly[i].z);
     if (r.d < best) { best = r.d; near = r; edge = [poly[j], poly[i]]; }
@@ -1230,6 +1231,7 @@ function debugRing(x, z, r, color, y, dir) {
 }
 /* bounds / floor outline / walls / furniture colliders / layout markers */
 function rebuildDebugStatic() {
+  if (!debugOn) { DH.debugStaticDirty = true; return; }
   disposeDebugChildren(debugStaticGroup);
   var fy = layout.floorY;
   if (room.source === "preview") {
@@ -1536,18 +1538,8 @@ function positionDebugSprites() {
   // instead of clipping/z-fighting into them. The far wall's overlay
   // moves into the room; surfaces behind the player aren't being read.
   if (debugOn) {
-    var camPos = inXR ? renderer.xr.getCamera().getWorldPosition(_dbgCamPos)
-                      : camera.position;
-    var cx = layout.hoard.x, cz = layout.hoard.z;
-    if (layout.floorPoly && layout.floorPoly.length >= 3) {
-      var cen = polyCentroid(layout.floorPoly); cx = cen.x; cz = cen.z;
-    }
-    var dx = camPos.x - cx, dz = camPos.z - cz, dl = Math.hypot(dx, dz);
-    if (dl > 0.05) {
-      debugGroup.position.set((dx / dl) * 0.045, 0.02, (dz / dl) * 0.045);
-    } else {
-      debugGroup.position.set(0, 0.02, 0);
-    }
+    // fixed vertical offset only: debug geometry must NOT move with head
+    debugGroup.position.set(0, 0.02, 0);
   } else {
     debugGroup.position.set(0, 0, 0);
   }
@@ -2860,10 +2852,10 @@ function activeCapForWave(wave) {
   return Math.min(12 + wave * 6, 50);   // 18,24,30,36,42,48 -> peak near 50
 }
 function startWave(wave) {
-  dhLog("startWave " + wave + " queue=" + waveComposition(wave).length +
-        " mode=" + G.mode + " inXR=" + G.inXR);
   G.wave = wave;
   G.spawnQueue = waveComposition(wave);
+  dhLog("startWave " + wave + " queue=" + G.spawnQueue.length +
+        " mode=" + G.mode + " inXR=" + G.inXR);
   G.spawnT = 0.6; G.respite = false;
   showBanner("Wave " + wave);
   AudioSys.wave();
@@ -3884,7 +3876,7 @@ for (var ci = 0; ci < 2; ci++) {
       toggleDebug();
       hapticPulse("xr" + idx, 0.5, 35);
     });
-    ctrl.addEventListener("disconnected", function () { ctrl.visible = false; });
+    ctrl.addEventListener("disconnected", function () { ctrl.visible = false; ctrl.userData.debugSwallow = false; if (aim.source === "xr") { aim.pressed = false; aim.armed = false; } });
     ctrl.addEventListener("connected", function (e) {
       ctrl.visible = true;
       ctrl.userData.gamepad = e.data && e.data.gamepad;
@@ -3957,7 +3949,7 @@ function updateGuides(time) {
   // reticle = where the flame would hit; while armed it is also the
   // fireball arc's target, so it stays put through the mode switch
   reticle.position.copy(_aimV1);
-  reticle.lookAt(camera.position);
+  reticle.lookAt(G.inXR && xrState.playerPos ? xrState.playerPos : camera.position);
   var rs = 1 + Math.sin(time * 6) * 0.12;
   reticle.scale.set(rs, rs, 1);
   if (aim.armed) {
@@ -4226,6 +4218,7 @@ function onXRStarted() {
   }
 }
 function onXREnded() {
+  aim.pressed = false; aim.armed = false;
   dhLog("onXREnded; planes=" + xrState.planesSeen + " meshes=" +
         xrState.meshesSeen + " layouts=" + DH.stats.layoutCount +
         " errors=" + DH.errors.length);
@@ -4490,7 +4483,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
     var ex = ed.bx - ed.ax, ez = ed.bz - ed.az;
     var len = Math.hypot(ex, ez);
     if (len < 0.05) continue;
-    var steps = Math.max(1, Math.round(len / 0.07));
+    var steps = Math.max(1, Math.round(len / 0.14));
     for (var sIdx = 0; sIdx <= steps; sIdx++) {
       var t = sIdx / steps;
       var px = ed.ax + ex * t, pz = ed.az + ez * t;
@@ -4590,8 +4583,8 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   // outline could itself be inside the closet).
   var c = desired.clone();
   var searchBest = null, searchScore = 1e9;
-  for (var gx = -2.6; gx <= 2.61; gx += 0.13) {
-    for (var gz = -2.6; gz <= 2.61; gz += 0.13) {
+  for (var gx = -2.6; gx <= 2.61; gx += 0.20) {
+    for (var gz = -2.6; gz <= 2.61; gz += 0.20) {
       var cx2 = desired.x + gx, cz2 = desired.z + gz;
       var ddx = hoard.x - cx2, ddz = hoard.z - cz2;
       var ddl = Math.hypot(ddx, ddz);
@@ -4788,7 +4781,7 @@ function computeRoomLayout(pos, fwd) {
      nearest verified-inside point to the live player; all placement
      math uses the anchor, debug/log show live player AND anchor. */
   var dhLivePos = pos.clone();
-  var dhMisloc = false, dhSavedPoly = null, dhSavedWalls = null, dhSavedBounds = null;
+  var dhMisloc = false, dhSavedPoly = null, dhSavedWalls = null, dhSavedBounds = null, dhSavedObstacles = null, dhSavedLayoutBounds = null;
   if (layout.floorPoly && layout.floorPoly.length >= 3 &&
       !pointInPoly(pos.x, pos.z, layout.floorPoly) &&
       polyEdgeDist(pos.x, pos.z, layout.floorPoly).d > 1.2) {
@@ -4796,6 +4789,8 @@ function computeRoomLayout(pos, fwd) {
     dhMisloc = true;
     dhSavedPoly = layout.floorPoly; dhSavedWalls = layout.wallSegments;
     dhSavedBounds = room.floorBounds;
+    dhSavedObstacles = layout.obstacles; dhSavedLayoutBounds = layout.bounds;
+    layout.obstacles = [];
     dhLog("SANITY: player " + dhVec(pos) + " far OUTSIDE outline — pose layout");
     layout.floorPoly = null; layout.wallSegments = []; room.floorBounds = null;
   } else if (layout.floorPoly && layout.floorPoly.length >= 3 &&
@@ -4897,6 +4892,8 @@ function computeRoomLayout(pos, fwd) {
           if (!pointInPoly(ex2, ez2, layout.floorPoly)) return;
           if (polyEdgeDist(ex2, ez2, layout.floorPoly).d < 0.20) return;
         }
+        if (dhCrossesHardWall(pos.x, pos.z, ex2, ez2)) return;
+        if (dhCrossesHardWall(ex2, ez2, hoard.x, hoard.z)) return;
         var dP = Math.hypot(ex2 - pos.x, ez2 - pos.z);
         var dH = Math.hypot(ex2 - hoard.x, ez2 - hoard.z);
         var ahead = (ex2 - pos.x) * fwd.x + (ez2 - pos.z) * fwd.z;
@@ -5009,7 +5006,7 @@ function computeRoomLayout(pos, fwd) {
           " portalCrossWall A=" + dhCrossesHardWall(pos.x, pos.z, pA.x, pA.z) +
           " B=" + dhCrossesHardWall(pos.x, pos.z, pB.x, pB.z));
   }
-  if (dhSavedPoly) { layout.floorPoly = dhSavedPoly; layout.wallSegments = dhSavedWalls; room.floorBounds = dhSavedBounds; }
+  if (dhSavedPoly) { layout.floorPoly = dhSavedPoly; layout.wallSegments = dhSavedWalls; room.floorBounds = dhSavedBounds; layout.obstacles = dhSavedObstacles; layout.bounds = dhSavedLayoutBounds; }
   return { hoard: hoard, pA: pA, pB: pB, dirs: dirs, bounds: bounds,
            center: centerSpot, centerInfo: centerInfo,
            depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable,
@@ -5029,11 +5026,12 @@ function dhRefreshCanonicalPlayer() {
   if (!xrState.playerPos) xrState.playerPos = new THREE.Vector3();
   if (!xrState.fwd) xrState.fwd = new THREE.Vector3(0, 0, -1);
   xrCam.getWorldPosition(xrState.playerPos);
+  if (!isFinite(xrState.playerPos.x + xrState.playerPos.y + xrState.playerPos.z)) return null;
   var q = new THREE.Quaternion();
   xrCam.getWorldQuaternion(q);
   xrState.fwd.set(0, 0, -1).applyQuaternion(q);
   xrState.fwd.y = 0;
-  if (xrState.fwd.lengthSq() < 0.01) xrState.fwd.set(0, 0, -1);
+  if (!(xrState.fwd.lengthSq() >= 0.01)) xrState.fwd.set(0, 0, -1);
   xrState.fwd.normalize();
   return xrState.playerPos;
 }
@@ -5047,6 +5045,7 @@ function placeXRLayout(force) {
   layout.floorY = room.floorBounds ? room.floorY : 0;
   var placed = computeRoomLayout(pos, fwd);
   layout.anchorPos = placed.anchor ? placed.anchor.clone() : pos.clone();
+  layout.anchorFwd = fwd.clone(); // FROZEN placement pose: re-layout must not track head
   layout.portalSurface = placed.portalSurface;
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
   positionHudOnWall(pos, fwd);
@@ -5071,7 +5070,13 @@ function placeXRLayout(force) {
    just appeared. */
 function maybeReplaceLayout() {
   if (!xrState.layoutPlaced || !xrState.playerPos) return;
-  dhRefreshCanonicalPlayer();
+  /* REGRESSION FIX: placement/re-placement uses the FROZEN anchor
+     pose from placeXRLayout, never the live head. Using live head
+     here made every geometry rebuild recompute hoard/portals
+     relative to current head pos/fwd -> world objects moved as
+     Michael moved his head. Live canonical pos is debug/log only. */
+  var anchorPos = layout.anchorPos ? layout.anchorPos.clone() : xrState.playerPos.clone();
+  var anchorFwd = layout.anchorFwd ? layout.anchorFwd.clone() : xrState.fwd.clone();
   var invalid = false, footprintInvalid = false;
   if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) { invalid = true; footprintInvalid = true; }
   if (layout.hoard.y <= layout.floorY + 0.08 &&
@@ -5082,12 +5087,12 @@ function maybeReplaceLayout() {
     // center already sits 0.04m inside the wall line it attached to)
     if (!portalFootprintClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z)) { invalid = true; footprintInvalid = true; }
     if (!portalRouteClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
-          layout.hoard, xrState.playerPos)) invalid = true;
+          layout.hoard, anchorPos)) invalid = true;
     // walls arrived/refined after placement may reveal a dome that is
     // actually inside/behind the closet even though the floor
     // outline spans it — that layout is invalid and re-placed
     if (!portalWallClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
-          layout.hoard, xrState.playerPos)) invalid = true;
+          layout.hoard, anchorPos)) invalid = true;
     // walls-only: a portal overlapping a mesh/plane collider is NOT
     // invalid — colliders cannot veto or re-place portals.
   }
@@ -5099,20 +5104,21 @@ function maybeReplaceLayout() {
   // A relaxed-tier portal legitimately fails wall/route tests; without
   // a cooldown every geometry rebuild would recompute layout (hitch).
   var nowMs = performance.now();
-  if (!footprintInvalid && xrState.lastReplaceMs &&
+  if (xrState.lastReplaceMs &&
       nowMs - xrState.lastReplaceMs < 5000) return;
   xrState.lastReplaceMs = nowMs;
   dhLog("maybeReplaceLayout: invalid=" + invalid + " wave=" + G.wave +
         " active=" + activeUnits());
-  var placed = computeRoomLayout(xrState.playerPos.clone(), xrState.fwd.clone());
-  layout.anchorPos = placed.anchor ? placed.anchor.clone() : xrState.playerPos.clone();
-  layout.portalSurface = placed.portalSurface;
+  var placed = computeRoomLayout(anchorPos, anchorFwd);
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
     Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
     Math.hypot(placed.pB.x - layout.portals[1].x, placed.pB.z - layout.portals[1].z);
   if (moved < 0.08) return;   // same layout: nothing gained, avoid churn
+  layout.anchorPos = placed.anchor ? placed.anchor.clone() : anchorPos.clone();
+  layout.anchorFwd = anchorFwd.clone();
+  layout.portalSurface = placed.portalSurface;
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  positionHudOnWall(layout.anchorPos || xrState.playerPos, xrState.fwd);
+  positionHudOnWall(layout.anchorPos || anchorPos, anchorFwd);
   // hoard gold follows the pile; loose/stolen gold is untouched
   for (var i = 0; i < gold.length; i++) {
     if (gold[i].state === "hoard") {
@@ -5183,6 +5189,7 @@ function processRoomMapping(frame) {
           minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
           minZ = Math.min(minZ, v.z); maxZ = Math.max(maxZ, v.z);
         }
+        if (!isFinite(minX + maxX + minY + maxY + minZ + maxZ)) return;
         var center = new THREE.Vector3(pose.transform.position.x,
           pose.transform.position.y, pose.transform.position.z);
         var orientation = plane.orientation || null;
@@ -5259,6 +5266,10 @@ function processRoomMapping(frame) {
         if (!rec) { rec = {}; room.meshRecords.set(mesh, rec); }
         if (rec.overlay) { debugMeshGroup.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
         if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); }
+        if (label === "global mesh" || label === "floor" || label === "ceiling" || label === "wall") {
+          rec.label = label; rec.aabb = { minX:0,maxX:0,minY:0,maxY:0,minZ:0,maxZ:0 };
+          rec.lastChanged = mesh.lastChangedTime; changed = true; return;
+        }
         var geo = new THREE.BufferGeometry();
         geo.setAttribute("position",
           new THREE.BufferAttribute(new Float32Array(verts), 3));
@@ -5305,7 +5316,9 @@ function processRoomMapping(frame) {
           "s: planes=" + xrState.planesSeen + " meshes=" + xrState.meshesSeen);
   }
   var now = performance.now();
-  if (changed && now - room.lastRebuildMs > 200) {
+  if (changed) room.rebuildPending = true;
+  if (room.rebuildPending && now - room.lastRebuildMs > 200) {
+    room.rebuildPending = false;
     room.lastRebuildMs = now;
     rebuildRoomModel();
   }
@@ -5339,6 +5352,9 @@ function rebuildRoomModel() {
     room.meshLabels[key] = (room.meshLabels[key] || 0) + 1;
     if (rec.label === "global mesh") globalMesh = rec;
   });
+  if (!(floorRec && floorArea > 0.8)) {
+    room.floorPoly = null; room.floorBounds = null; xrState.floorFound = false;
+  }
   if (floorRec && floorArea > 0.8) {
     // clean the outline: drop duplicate consecutive points
     var rawPoly = floorRec.pts.map(function (p) { return { x: p.x, z: p.z }; });
@@ -5495,7 +5511,7 @@ function rebuildRoomModel() {
   // whole-rectangle fit must be re-checked against the new walls.
   if (xrState.layoutPlaced && xrState.playerPos && xrState.fwd &&
       (layout.floorPoly || layout.wallSegments.length)) {
-    positionHudOnWall(xrState.playerPos, xrState.fwd);
+    positionHudOnWall(layout.anchorPos || xrState.playerPos, layout.anchorFwd || xrState.fwd);
   }
 }
 
@@ -5536,6 +5552,11 @@ function directorTick(dt) {
         if (su.active && su.state !== "escape" && su.state !== "flee") {
           dropCarriedGold(su, 0.4);
           su.exitPortal = chooseExitPortal(su); su.state = "flee"; su.stateT = 0;
+        } else if (su.active) {
+          // escape/flee stuck >30s: move to exit portal face so wave can end
+          var ep = layout.portals[su.exitPortal || 0], ed = layout.portalDirs[su.exitPortal || 0];
+          su.x = ep.x + ed.x * 0.10; su.z = ep.z + ed.z * 0.10;
+          dhLog("stall failsafe: teleported stuck " + su.state + " unit to portal");
         }
       }
     }
@@ -5781,6 +5802,8 @@ function animate(nowMs, frame) {
     }
     renderer.render(scene, camera);
   } catch (err) {
+    DH.animateErrors = (DH.animateErrors || 0) + 1;
+    if (DH.animateErrors > 30) { accumulator = 0; if (DH.animateErrors === 31) dhErr("animate circuit breaker: sim halted after repeated errors", err); return; }
     dhErr("animate", err);
     var b = document.getElementById("errBox");
     if (b.style.display !== "block") {
