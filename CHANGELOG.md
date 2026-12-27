@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.6 — 2026-12-26 10:39 PM ET (prepared, not yet pushed)
+## v1.6 — 2026-12-26 10:39 PM ET (161433b)
 
 - Haste readability: sparkles tightened to the body; 3 bright motes
   now orbit the buffed unit.
