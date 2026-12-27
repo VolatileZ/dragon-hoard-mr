@@ -1,8 +1,8 @@
 # Dragon Hoard MR — Ideas / TODO parking lot
 
 Not committed. Michael picks what gets built; Kit doesn't start
-anything here unasked. Created 2026-12-27 at the v2 milestone
-(v1.14). Current game state: GAME_DESIGN.md. History: CHANGELOG.md.
+anything here unasked. Created 2026-12-27 at the v2.0 milestone.
+Current game state: GAME_DESIGN.md. History: CHANGELOG.md.
 
 ## Open design questions / known gaps
 
@@ -14,8 +14,6 @@ anything here unasked. Created 2026-12-27 at the v2 milestone
 - Scorch/ash marks and burning deaths.
 - Other-room furniture colliders not filtered (known gap; their
   coordinates normally don't overlap the active room).
-- Next build numbering after the v2 milestone: v1.15 or v2.1?
-  (Build label was v1.14 when tagged v2.)
 
 ## Michael's list (2026-12-27)
 

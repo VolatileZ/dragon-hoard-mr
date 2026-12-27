@@ -1,10 +1,19 @@
 # Dragon Hoard MR — Changelog
 
 Newest first. Versions: minor bump every game commit, major bump only
-when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
+when Michael says so, and a major bump resets the minor version to 0
+(see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.14 — 2026-12-27 12:18 AM ET (fa82922; tagged v2 milestone)
+## v2.0 — 2026-12-27 12:44 AM ET
+
+- Stable milestone reference point. This is the v1.14 build
+  relabeled v2.0 on `main`; no gameplay changes.
+- Versioning rule clarified in DEVELOPMENT.md: a major bump resets
+  the minor version to 0, so new changes after this are v2.1, v2.2,
+  … — not v1.15 or v2.15.
+
+## v1.14 — 2026-12-27 12:18 AM ET (fa82922; tagged v2 milestone, relabeled v2.0)
 
 - Framed gold counter plaque above each portal showing how much
   gold that portal has collected.

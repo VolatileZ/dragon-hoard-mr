@@ -200,11 +200,14 @@ function angLerp(a, b, t) {
 function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * dx + dz * dz; }
 
 /* Build identity, shown upper-left in 2D and head-locked in XR.
-   Versioning (Michael, 2026-12-26): bump the minor version with
-   every commit; bump the major version only when he says so.
+   Versioning (Michael, 2026-12-26; clarified 2026-12-27): bump the
+   minor version with every game commit; bump the major version only
+   when he says so. A major bump resets the minor version to 0, so
+   that build is v<major>.0 (v1.14 -> v2.0) and later game commits
+   continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.14";
-var BUILD_TIMESTAMP = "2026-12-27 12:18 AM ET";
+var BUILD_VERSION = "v2.0";
+var BUILD_TIMESTAMP = "2026-12-27 12:44 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */

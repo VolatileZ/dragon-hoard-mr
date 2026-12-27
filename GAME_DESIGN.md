@@ -1,6 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v1.14 live, pushed as fa82922; tagged v2 milestone). This file describes the game as it
+Last updated: 2026-12-27 (v2.0 on main — the v1.14 milestone
+build, relabeled; no gameplay change). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -193,8 +194,11 @@ coordinates normally don't overlap the active room).
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback.
-- `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync)
+  headset feedback. Currently v2.0, the stable milestone reference
+  point; new changes are v2.1, v2.2, … (a major bump resets the
+  minor version to 0 — see DEVELOPMENT.md).
+- `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,
+  the pre-relabel snapshot of what is now v2.0 on main)
   — milestone rollback points. Branches,
   not git tags (the GitHub connector has no tag tool). Michael flips
   the Pages source branch himself if a rollback is ever needed.

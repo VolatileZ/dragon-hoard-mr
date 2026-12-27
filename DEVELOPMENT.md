@@ -42,8 +42,14 @@ push/deploy a new version.
 
 ## Versioning
 
-- Minor bump with every game commit (v1.5 → v1.6 → …); major bump
-  only when Michael says so.
+- Minor bump with every game commit (v2.0 → v2.1 → v2.2 → …);
+  major bump only when Michael says so.
+- **A major bump resets the minor version to 0.** The major-bump
+  build itself is v<major>.0 — e.g. v1.14 became **v2.0**, the
+  stable reference point for that milestone — and subsequent game
+  commits continue from there (v2.1, v2.2, …). Never continue the
+  old minor sequence after a major bump (no v1.15, and no v2.15,
+  after v2.0). (Clarified by Michael, 2026-12-27.)
 - Build label upper-left shows version + build timestamp in Eastern
   Time. FPS counter upper-right. Both always visible, 2D and MR.
 - Doc-only commits don't bump the game version (the label describes
