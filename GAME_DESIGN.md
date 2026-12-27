@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v1.13 live, pushed as a435e75; includes v1.12 prep). This file describes the game as it
+Last updated: 2026-12-27 (v1.14 prepared, awaiting push approval). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -63,7 +63,9 @@ stragglers fleeing so a wave can never soft-lock.
   small, completely still grass-clearing diorama (same diorama reused for
   both portals; no per-portal tints — cyan/violet remain debug-only
   labels). Both portal domes/outlines are the same blue, kept light
-  and mostly transparent so the dome doesn't blow out the clearing.
+  and fairly transparent so the dome doesn't blow out the clearing
+  (alpha halfway between original and the v1.9 cut). A framed
+  counter plaque above each portal shows gold collected there.
   No trees, no fog (both removed v1.11: trees weren't noticeable
   through the low window; fog washed raiders white). The clearing
   is grass, a dirt path, bushes, rocks, flowers and grass tufts

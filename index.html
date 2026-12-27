@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.13";
-var BUILD_TIMESTAMP = "2026-12-27 12:09 AM ET";
+var BUILD_VERSION = "v1.14";
+var BUILD_TIMESTAMP = "2026-12-27 12:18 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -517,10 +517,31 @@ var shieldShader = {
     "void main(){ vec3 V = normalize(cameraPosition - vW);" +
     " float fr = pow(1.0 - abs(dot(V, normalize(vN))), 2.2);" +
     " float bands = 0.5 + 0.5 * sin(vW.y * 26.0 - uTime * 2.4);" +
-    " float a = 0.018 + fr * 0.20 + bands * 0.018 + uPulse * 0.16;" +
-    " gl_FragColor = vec4(uColor * (0.50 + fr * 0.65 + uPulse * 0.45), a); }"
+    " float a = 0.034 + fr * 0.375 + bands * 0.032 + uPulse * 0.255;" +
+    " gl_FragColor = vec4(uColor * (0.65 + fr * 1.12 + uPulse * 0.72), a); }"
 };
 var portals = [];
+function drawPortalCounter(portal, n) {
+  if (portal.counterShown === n) return;
+  portal.counterShown = n;
+  var c = portal.counterCanvas, ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, 256, 128);
+  // frame: dark plaque, gold border, blue inner line
+  ctx.fillStyle = "rgba(16,20,32,0.92)";
+  ctx.beginPath(); ctx.roundRect(6, 6, 244, 116, 18); ctx.fill();
+  ctx.lineWidth = 7; ctx.strokeStyle = "#c9a227"; ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = "#2e7fe8";
+  ctx.beginPath(); ctx.roundRect(18, 18, 220, 92, 12); ctx.stroke();
+  // coin dot + count
+  ctx.fillStyle = "#ffd34d";
+  ctx.beginPath(); ctx.arc(62, 64, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = "#a87b12"; ctx.stroke();
+  ctx.fillStyle = "#fff3d6";
+  ctx.font = "bold 58px system-ui, sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(String(n), 152, 67);
+  portal.counterTex.needsUpdate = true;
+}
 function makePortal(color) {
   var grp = new THREE.Group();
   var shieldMat = new THREE.ShaderMaterial({
@@ -555,10 +576,25 @@ function makePortal(color) {
     new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0.32,
       side: THREE.DoubleSide, depthWrite: false }));
   groundRing.rotation.x = -Math.PI / 2; groundRing.position.y = 0.012; grp.add(groundRing);
+  // gold counter plaque on a little frame right above the portal
+  var counterCanvas = document.createElement("canvas");
+  counterCanvas.width = 256; counterCanvas.height = 128;
+  var counterTex = new THREE.CanvasTexture(counterCanvas);
+  counterTex.colorSpace = THREE.SRGBColorSpace;
+  var counter = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.20, 0.10),
+    new THREE.MeshBasicMaterial({ map: counterTex, transparent: true,
+      side: THREE.DoubleSide }));
+  counter.position.set(0, CFG.portalRadius + 0.085, 0.03);
+  grp.add(counter);
   scene.add(grp);
-  return { grp: grp, shield: shield, shieldMat: shieldMat, disc: disc,
+  var portalObj = { grp: grp, shield: shield, shieldMat: shieldMat, disc: disc,
            ring: ring, pulse: 0, center: new THREE.Vector3(),
-           dir: new THREE.Vector3(0, 0, 1) };
+           dir: new THREE.Vector3(0, 0, 1),
+           counterCanvas: counterCanvas, counterTex: counterTex,
+           counterShown: -1 };
+  drawPortalCounter(portalObj, 0);
+  return portalObj;
 }
 portals.push(makePortal(0x2e7fe8));   // both portals: same blue
 portals.push(makePortal(0x2e7fe8));   // (cyan/violet = debug only)
@@ -2941,6 +2977,7 @@ function renderPortalDioramas() {
     dioramaUnitGroup.matrixWorld.copy(_invPortal);
     pileNuggets.count = pileCounts[p];
     pileCoins.count = pileCounts[p];
+    drawPortalCounter(portal, pileCounts[p]);
     for (var m = 0; m < dioramaClipMaterials.length; m++) {
       var pc = dioramaClipMaterials[m].userData.portalClip;
       pc.filter = p;

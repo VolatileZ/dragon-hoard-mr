@@ -4,6 +4,13 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.14 — 2026-12-27 12:18 AM ET (prepared, not yet pushed)
+
+- Framed gold counter plaque above each portal showing how much
+  gold that portal has collected.
+- Dome alpha/brightness raised halfway back toward the original
+  (between pre-v1.9 and the v1.9 cut).
+
 ## v1.13 — 2026-12-27 12:09 AM ET (a435e75; includes v1.12 prep)
 
 - Diorama render targets 640x640/no-MSAA -> 768x768/2x MSAA
