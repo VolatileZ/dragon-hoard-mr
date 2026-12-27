@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.2";
-var BUILD_TIMESTAMP = "2026-12-27 1:43 AM ET";
+var BUILD_VERSION = "v2.3";
+var BUILD_TIMESTAMP = "2026-12-27 2:11 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -740,6 +740,127 @@ function edgeInwardNormal(ax, az, bx, bz, poly) {
 function pointInPolyTol(x, z, poly, tol) {
   return pointInPoly(x, z, poly) || polyEdgeDist(x, z, poly).d < (tol || 0.03);
 }
+/* ---- furniture footprint polygons (v2.3) ----
+   Obstacles used to be AABBs in reference-space axes, whose yaw
+   follows the player's head orientation at session start — start
+   facing a corner and every collider inflated/rotated vs the
+   furniture (Michael's yellow-box bug). Obstacles are now the
+   object's actual floor footprint: the furniture plane's polygon
+   as drawn in Space Setup, or the convex hull of the object
+   mesh's projected vertices. Queries are 2D polygon math; raw
+   triangles are only touched once, at geometry rebuild. */
+/* OBSTACLE_POLY_START (pure; unit-tested offline) */
+function convexHullXZ(pts) {
+  var p = pts.slice().sort(function (a, b) {
+    return a.x - b.x || a.z - b.z;
+  });
+  var uniq = [];
+  for (var i = 0; i < p.length; i++) {
+    var q = uniq[uniq.length - 1];
+    if (!q || Math.abs(q.x - p[i].x) > 1e-6 || Math.abs(q.z - p[i].z) > 1e-6) {
+      uniq.push(p[i]);
+    }
+  }
+  if (uniq.length < 3) return uniq;
+  function cross(o, a, b) {
+    return (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+  }
+  var lower = [], upper = [], j;
+  for (j = 0; j < uniq.length; j++) {
+    while (lower.length >= 2 &&
+           cross(lower[lower.length - 2], lower[lower.length - 1], uniq[j]) <= 0) {
+      lower.pop();
+    }
+    lower.push(uniq[j]);
+  }
+  for (j = uniq.length - 1; j >= 0; j--) {
+    while (upper.length >= 2 &&
+           cross(upper[upper.length - 2], upper[upper.length - 1], uniq[j]) <= 0) {
+      upper.pop();
+    }
+    upper.push(uniq[j]);
+  }
+  lower.pop(); upper.pop();
+  return lower.concat(upper);
+}
+function obstaclePoly(o) {
+  if (o.pts && o.pts.length >= 3) return o.pts;
+  return [{ x: o.minX, z: o.minZ }, { x: o.maxX, z: o.minZ },
+          { x: o.maxX, z: o.maxZ }, { x: o.minX, z: o.maxZ }];
+}
+/* OBSTACLE_POLY_END */
+function obstacleContains(o, x, z, margin) {
+  var poly = obstaclePoly(o);
+  if (pointInPoly(x, z, poly)) return true;
+  return margin > 0 && polyEdgeDist(x, z, poly).d < margin;
+}
+/* Push a circle center out of an obstacle footprint. Returns
+   {x, z, nx, nz} (new center + outward normal) or null. */
+function obstaclePushOut(o, x, z, radius) {
+  var poly = obstaclePoly(o);
+  var edge = polyEdgeDist(x, z, poly);
+  var inside = pointInPoly(x, z, poly);
+  if (!inside && edge.d >= radius) return null;
+  var nx, nz;
+  if (inside) {
+    var inw = edgeInwardNormal(edge.ax, edge.az, edge.bx, edge.bz, poly);
+    nx = -inw.x; nz = -inw.z;
+    return { x: edge.cx + nx * (radius + 0.005),
+             z: edge.cz + nz * (radius + 0.005), nx: nx, nz: nz };
+  }
+  var dx = x - edge.cx, dz = z - edge.cz, dl = Math.hypot(dx, dz);
+  if (dl < 0.001) {
+    var inw2 = edgeInwardNormal(edge.ax, edge.az, edge.bx, edge.bz, poly);
+    nx = -inw2.x; nz = -inw2.z;
+  } else { nx = dx / dl; nz = dz / dl; }
+  return { x: edge.cx + nx * radius, z: edge.cz + nz * radius,
+           nx: nx, nz: nz };
+}
+/* Ray vs obstacle prism (footprint polygon extruded bottom..top).
+   Returns hit t > 0 or null. Origin inside the prism: no hit,
+   matching the old slab test. */
+function rayObstacleT(origin, dir, o, floorY) {
+  var yLo = floorY + (o.bottom || 0), yHi = floorY + o.top;
+  var ty0 = 0, ty1 = Infinity;
+  if (Math.abs(dir.y) < 1e-6) {
+    if (origin.y < yLo || origin.y > yHi) return null;
+  } else {
+    ty0 = (yLo - origin.y) / dir.y;
+    ty1 = (yHi - origin.y) / dir.y;
+    if (ty0 > ty1) { var tmp = ty0; ty0 = ty1; ty1 = tmp; }
+  }
+  var poly = obstaclePoly(o);
+  var dxz = Math.hypot(dir.x, dir.z);
+  if (dxz < 1e-6) {
+    if (!pointInPoly(origin.x, origin.z, poly)) return null;
+    return ty0 > 0 ? ty0 : null;
+  }
+  // critical t values where the XZ ray crosses a footprint edge
+  var crit = [0];
+  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    var sx = poly[i].x - poly[j].x, sz = poly[i].z - poly[j].z;
+    var denom = dir.x * sz - dir.z * sx;
+    if (Math.abs(denom) < 1e-9) continue;
+    var qx = poly[j].x - origin.x, qz = poly[j].z - origin.z;
+    var tt = (qx * sz - qz * sx) / denom;
+    var uu = (qx * dir.z - qz * dir.x) / denom;
+    if (tt >= 0 && uu >= 0 && uu <= 1) crit.push(tt);
+  }
+  crit.sort(function (a, b) { return a - b; });
+  for (var k = 0; k < crit.length; k++) {
+    var t0 = crit[k];
+    var t1 = k + 1 < crit.length ? crit[k + 1] : t0 + 10;
+    if (t1 - t0 < 1e-9) continue;
+    var tm = (t0 + t1) / 2;
+    if (!pointInPoly(origin.x + dir.x * tm, origin.z + dir.z * tm, poly)) {
+      continue;
+    }
+    var hit = Math.max(t0, ty0);
+    if (hit < Math.min(t1, ty1) && hit > 0) return hit;
+    if (t0 === 0 && ty0 <= 0) return null;   // origin inside prism
+  }
+  return null;
+}
 /* Does the straight segment stay inside the (possibly concave) floor
    outline? Sampled, with a small tolerance for endpoints that sit on
    a boundary (portal centers). Used for portal route/visibility
@@ -896,8 +1017,9 @@ function interiorPointNear(x, z, poly, inset) {
 function pointInObstacle(x, z, margin) {
   for (var i = 0; i < layout.obstacles.length; i++) {
     var o = layout.obstacles[i];
-    if (x > o.minX - margin && x < o.maxX + margin &&
-        z > o.minZ - margin && z < o.maxZ + margin) return o;
+    if (x < o.minX - margin || x > o.maxX + margin ||
+        z < o.minZ - margin || z > o.maxZ + margin) continue;
+    if (obstacleContains(o, x, z, margin)) return o;
   }
   return null;
 }
@@ -959,13 +1081,8 @@ function clampPointToRoom(v, inset, obstacleMargin) {
     }
     var ob = pointInObstacle(v.x, v.z, obstacleMargin);
     if (ob) {
-      var dl = v.x - (ob.minX - obstacleMargin), dr = (ob.maxX + obstacleMargin) - v.x;
-      var dn = v.z - (ob.minZ - obstacleMargin), df = (ob.maxZ + obstacleMargin) - v.z;
-      var m = Math.min(dl, dr, dn, df);
-      if (m === dl) v.x = ob.minX - obstacleMargin - 0.01;
-      else if (m === dr) v.x = ob.maxX + obstacleMargin + 0.01;
-      else if (m === dn) v.z = ob.minZ - obstacleMargin - 0.01;
-      else v.z = ob.maxZ + obstacleMargin + 0.01;
+      var pushed = obstaclePushOut(ob, v.x, v.z, obstacleMargin + 0.01);
+      if (pushed) { v.x = pushed.x; v.z = pushed.z; }
       moved = true;
     }
     if (!moved) break;
@@ -1050,14 +1167,19 @@ function collideCircleWithRoom(obj, radius, yBottom, yTop, bounce) {
     if (yBottom >= topAbs - 0.03 || yTop <= botAbs + 0.02) continue;
     if (obj.x > o.minX - radius && obj.x < o.maxX + radius &&
         obj.z > o.minZ - radius && obj.z < o.maxZ + radius) {
-      var dl2 = obj.x - (o.minX - radius), dr2 = (o.maxX + radius) - obj.x;
-      var dn2 = obj.z - (o.minZ - radius), df2 = (o.maxZ + radius) - obj.z;
-      var m2 = Math.min(dl2, dr2, dn2, df2);
-      if (m2 === dl2) { obj.x = o.minX - radius; if (obj.vx > 0) obj.vx = bounce ? -obj.vx * 0.35 : 0; }
-      else if (m2 === dr2) { obj.x = o.maxX + radius; if (obj.vx < 0) obj.vx = bounce ? -obj.vx * 0.35 : 0; }
-      else if (m2 === dn2) { obj.z = o.minZ - radius; if (obj.vz > 0) obj.vz = bounce ? -obj.vz * 0.35 : 0; }
-      else { obj.z = o.maxZ + radius; if (obj.vz < 0) obj.vz = bounce ? -obj.vz * 0.35 : 0; }
-      hit = true;
+      var pushed2 = obstaclePushOut(o, obj.x, obj.z, radius);
+      if (pushed2) {
+        obj.x = pushed2.x; obj.z = pushed2.z;
+        if (obj.vx !== undefined) {
+          var vn2 = obj.vx * pushed2.nx + obj.vz * pushed2.nz;
+          if (vn2 < 0) {
+            var k2 = bounce ? 1.35 : 1;
+            obj.vx -= k2 * vn2 * pushed2.nx;
+            obj.vz -= k2 * vn2 * pushed2.nz;
+          }
+        }
+        hit = true;
+      }
     }
   }
   return hit;
@@ -1229,20 +1351,37 @@ function debugPolygonOverlay(pts, color) {
   return grp;
 }
 function debugBoxOverlay(o) {
-  var w = Math.max(0.02, o.maxX - o.minX), d = Math.max(0.02, o.maxZ - o.minZ);
+  // footprint prism: top/bottom polygon outlines + vertical edges,
+  // yellow — the actual collider shape, not an axis-aligned box
+  var poly = obstaclePoly(o);
   var bot = layout.floorY + (o.bottom || 0), top = layout.floorY + o.top;
-  var h = Math.max(0.02, top - bot);
   var grp = new THREE.Group();
-  var geo = new THREE.BoxGeometry(w, h, d);
-  var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xff3b30,
-    transparent: true, opacity: 0.13, depthWrite: false }));
-  fill.position.set((o.minX + o.maxX) / 2, bot + h / 2, (o.minZ + o.maxZ) / 2);
-  fill.renderOrder = 20;
-  var edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo),
-    new THREE.LineBasicMaterial({ color: 0xffd60a, transparent: true, opacity: 0.95,
-      depthWrite: false }));
-  edges.position.copy(fill.position); edges.renderOrder = 22;
-  grp.add(fill); grp.add(edges);
+  var topPts = poly.map(function (pt) {
+    return new THREE.Vector3(pt.x, top, pt.z);
+  });
+  var botPts = poly.map(function (pt) {
+    return new THREE.Vector3(pt.x, bot, pt.z);
+  });
+  var fillGeo = new THREE.BufferGeometry();
+  var fan = polygonTriangles(topPts);
+  fillGeo.setAttribute("position",
+    new THREE.BufferAttribute(new Float32Array(fan), 3));
+  var fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({
+    color: 0xff3b30, transparent: true, opacity: 0.13,
+    depthWrite: false, side: THREE.DoubleSide }));
+  fill.renderOrder = 20; fill.frustumCulled = false;
+  grp.add(fill);
+  var edgePts = [];
+  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    edgePts.push(topPts[j], topPts[i], botPts[j], botPts[i],
+                 topPts[i], botPts[i]);
+  }
+  var edges = new THREE.LineSegments(
+    new THREE.BufferGeometry().setFromPoints(edgePts),
+    new THREE.LineBasicMaterial({ color: 0xffd60a, transparent: true,
+      opacity: 0.95, depthWrite: false }));
+  edges.renderOrder = 22; edges.frustumCulled = false;
+  grp.add(edges);
   return grp;
 }
 function debugRing(x, z, r, color, y, dir) {
@@ -1440,7 +1579,8 @@ function debugLines() {
   for (var i = 0; i < layout.obstacles.length && i < 8; i++) {
     var o = layout.obstacles[i];
     lines.push("  " + (o.label || "obstacle") + " (" + (o.source || "?") + ") " +
-      fmtM(o.maxX - o.minX) + "×" + fmtM(o.maxZ - o.minZ) + "m top " + fmtM(o.top) + "m");
+      fmtM(Math.abs(polySignedArea(obstaclePoly(o)))) + "m² " +
+      obstaclePoly(o).length + "pts top " + fmtM(o.top) + "m");
   }
   if (layout.obstacles.length > 8) lines.push("  … +" + (layout.obstacles.length - 8) + " more");
   lines.push("hoard: " + fmtM(layout.hoard.x) + ", " + fmtM(layout.hoard.z) +
@@ -2518,25 +2658,8 @@ function rayHitDistance(origin, dir, maxDist) {
     }
   }
   for (var i = 0; i < layout.obstacles.length; i++) {
-    var o = layout.obstacles[i];
-    var tmin = 0, tmax = best, ok = true;
-    // slab test XZ + top
-    var axes = [
-      [origin.x, dir.x, o.minX, o.maxX],
-      [origin.y, dir.y, layout.floorY + (o.bottom || 0), layout.floorY + o.top],
-      [origin.z, dir.z, o.minZ, o.maxZ]
-    ];
-    for (var a = 0; a < 3; a++) {
-      var oo = axes[a][0], dd = axes[a][1], lo = axes[a][2], hi = axes[a][3];
-      if (Math.abs(dd) < 1e-6) { if (oo < lo || oo > hi) { ok = false; break; } }
-      else {
-        var t1 = (lo - oo) / dd, t2 = (hi - oo) / dd;
-        if (t1 > t2) { var tmp = t1; t1 = t2; t2 = tmp; }
-        tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
-        if (tmin > tmax) { ok = false; break; }
-      }
-    }
-    if (ok && tmin > 0 && tmin < best) best = tmin;
+    var tObs = rayObstacleT(origin, dir, layout.obstacles[i], layout.floorY);
+    if (tObs !== null && tObs < best) best = tObs;
   }
   for (var p = 0; p < 2; p++) {
     // dome shell: sphere centered on the wall at floor level, but only
@@ -3452,7 +3575,8 @@ function groundYAt(x, z, fromY) {
   var gy = layout.floorY;
   for (var i = 0; i < layout.obstacles.length; i++) {
     var o = layout.obstacles[i];
-    if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ) {
+    if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ &&
+        obstacleContains(o, x, z, 0)) {
       var top = layout.floorY + o.top;
       if (fromY == null || fromY >= top - 0.06) gy = Math.max(gy, top);
     }
@@ -3786,16 +3910,23 @@ function steerToward(u, tx, tz, speed, dt) {
   // obstacle avoidance: repel from closest point of each AABB
   for (var i = 0; i < layout.obstacles.length; i++) {
     var o = layout.obstacles[i];
-    if (tx > o.minX - 0.05 && tx < o.maxX + 0.05 &&
-        tz > o.minZ - 0.05 && tz < o.maxZ + 0.05) continue;  // target is on it
+    if (obstacleContains(o, tx, tz, 0.05)) continue;  // target is on it
     if (u.y > layout.floorY + o.top - 0.04) continue;   // standing on top: free
     if (u.y + u.h < layout.floorY + (o.bottom || 0)) continue;  // underneath: free
-    var cx = clamp(u.x, o.minX, o.maxX), cz = clamp(u.z, o.minZ, o.maxZ);
-    var ox = u.x - cx, oz = u.z - cz;
-    var od = Math.hypot(ox, oz);
+    var oEdge = polyEdgeDist(u.x, u.z, obstaclePoly(o));
+    var ox = u.x - oEdge.cx, oz = u.z - oEdge.cz;
+    var od = oEdge.d;
+    if (obstacleContains(o, u.x, u.z, 0)) {
+      // inside the footprint: repel along the nearest edge's
+      // outward normal at full strength
+      var oPush = obstaclePushOut(o, u.x, u.z, 0.01);
+      if (oPush) { ox = oPush.nx; oz = oPush.nz; od = 0.01; }
+    }
     var margin = 0.27;
     if (od < margin) {
-      if (od < 0.001) { ox = u.x - (o.minX + o.maxX) / 2; oz = u.z - (o.minZ + o.maxZ) / 2; od = Math.hypot(ox, oz) || 1; }
+      if (od < 0.001) { ox = u.x - (o.cx != null ? o.cx : (o.minX + o.maxX) / 2);
+                        oz = u.z - (o.cz != null ? o.cz : (o.minZ + o.maxZ) / 2);
+                        od = Math.hypot(ox, oz) || 1; }
       var push = (1 - od / margin) * sp * 1.7;
       dvx += (ox / od) * push; dvz += (oz / od) * push;
       // tangential slide so they flow around corners instead of sticking
@@ -5564,13 +5695,15 @@ function findHoardTable(playerPos, centerSpot, desired) {
     var o = layout.obstacles[i];
     var label = (o.label || "").toLowerCase();
     if (label !== "table" && label !== "desk") continue;
-    var w = o.maxX - o.minX, d = o.maxZ - o.minZ;
-    if (o.top < 0.28 || o.top > 0.70 || w < 0.48 || d < 0.48 ||
-        Math.min(w, d) > 1.15) continue;   // center must stay reachable
-    var cx = clamp(desired.x, o.minX, o.maxX), cz = clamp(desired.z, o.minZ, o.maxZ);
-    var nearD = Math.hypot(desired.x - cx, desired.z - cz);
+    var area = Math.abs(polySignedArea(obstaclePoly(o)));
+    if (o.top < 0.28 || o.top > 0.70 || area < 0.20 || area > 1.60) {
+      continue;   // tabletop-sized footprint, center reachable
+    }
+    var nearD = obstacleContains(o, desired.x, desired.z, 0) ? 0
+      : polyEdgeDist(desired.x, desired.z, obstaclePoly(o)).d;
     if (nearD > 0.30) continue;                    // pile spot must reach the top
-    var mx = (o.minX + o.maxX) / 2, mz = (o.minZ + o.maxZ) / 2;
+    var mx = o.cx != null ? o.cx : (o.minX + o.maxX) / 2;
+    var mz = o.cz != null ? o.cz : (o.minZ + o.maxZ) / 2;
     if (Math.hypot(mx - desired.x, mz - desired.z) > 0.85) continue;
     var t = ((mx - playerPos.x) * sx + (mz - playerPos.z) * sz) / len2;
     if (t < 0.15 || t > 1.05) continue;            // between player and center
@@ -5684,8 +5817,9 @@ function resolveHoardSpot(expected, center, pos) {
     Math.hypot(expected.x - pos.x, expected.z - pos.z) >= 0.6096 ? 0.6096 : 0;
   var table = findHoardTable(pos, center, expected);
   if (table) {
-    var tx = clamp(expected.x, table.minX + 0.18, table.maxX - 0.18);
-    var tz = clamp(expected.z, table.minZ + 0.18, table.maxZ - 0.18);
+    var tSpot = interiorPointNear(expected.x, expected.z,
+      obstaclePoly(table), 0.18);
+    var tx = tSpot.x, tz = tSpot.z;
     var tableOk = Math.hypot(tx - expected.x, tz - expected.z) <= 0.35 &&
       Math.hypot(tx - pos.x, tz - pos.z) >= minPlayerDist &&
       (!layout.floorPoly || pointInPoly(tx, tz, layout.floorPoly)) &&
@@ -6037,8 +6171,10 @@ function processRoomMapping(frame) {
         var v = new THREE.Vector3();
         var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, minZ = 1e9, maxZ = -1e9;
         var stride = Math.max(1, Math.floor(verts.length / 3 / 3000));
+        rec.footPts = [];
         for (var i = 0; i < verts.length; i += stride * 3) {
           v.set(verts[i], verts[i + 1], verts[i + 2]).applyMatrix4(m);
+          if (rec.footPts.length < 700) rec.footPts.push({ x: v.x, z: v.z });
           minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
           minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
           minZ = Math.min(minZ, v.z); maxZ = Math.max(maxZ, v.z);
@@ -6240,37 +6376,61 @@ function rebuildRoomModel() {
     }
   });
   layout.wallSegments = walls;
-  // furniture colliders
+  // furniture colliders: footprint polygons, not AABBs (v2.3).
+  // Mesh -> convex hull of projected sampled vertices; plane ->
+  // the polygon as drawn. min/max kept as the polygon's AABB for
+  // broad-phase rejection and log display only.
+  function makeObstacle(pts, top, bottom, label, source, pri) {
+    if (!pts || pts.length < 3) return null;
+    var area = Math.abs(polySignedArea(pts));
+    if (area < 0.02 || area > 6.5) return null;
+    var minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, diam = 0;
+    for (var i = 0; i < pts.length; i++) {
+      minX = Math.min(minX, pts[i].x); maxX = Math.max(maxX, pts[i].x);
+      minZ = Math.min(minZ, pts[i].z); maxZ = Math.max(maxZ, pts[i].z);
+      for (var j = i + 1; j < pts.length; j++) {
+        diam = Math.max(diam,
+          Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z));
+      }
+    }
+    if (diam < 0.15 || diam > 3.8) return null;
+    var cen = polyCentroid(pts);
+    return { pts: pts, cx: cen.x, cz: cen.z,
+      minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ,
+      top: top, bottom: bottom, label: label, source: source, pri: pri };
+  }
   var candidates = [];
   room.meshRecords.forEach(function (rec) {
     var l = rec.label;
     if (rec.isWhiteMesh || l === "floor" || l === "ceiling" ||
         l === "wall" || l === "door" || l === "window") return;
-    var a = rec.aabb, w = a.maxX - a.minX, d = a.maxZ - a.minZ;
+    var a = rec.aabb;
     var top = a.maxY - layout.floorY, bottom = Math.max(0, a.minY - layout.floorY);
-    if (top < 0.12 || top > 1.9 || w < 0.12 || d < 0.12 || w > 3.6 || d > 3.6) return;
-    if (w * d > 6.5) return;
-    candidates.push({ minX: a.minX, maxX: a.maxX, minZ: a.minZ, maxZ: a.maxZ,
-      top: top, bottom: bottom, label: l || "furniture", source: "mesh", pri: 2 });
+    if (top < 0.12 || top > 1.9) return;
+    var cand = makeObstacle(convexHullXZ(rec.footPts || []),
+      top, bottom, l || "furniture", "mesh", 2);
+    if (cand) candidates.push(cand);
   });
   room.planeRecords.forEach(function (rec) {
     if (rec.kind !== "furniture") return;
-    var a = rec.aabb, w = a.maxX - a.minX, d = a.maxZ - a.minZ;
     var top = rec.center.y - layout.floorY;
-    if (top < 0.14 || top > 1.6 || w < 0.15 || d < 0.15 || w > 3.6 || d > 3.6) return;
-    candidates.push({ minX: a.minX, maxX: a.maxX, minZ: a.minZ, maxZ: a.maxZ,
-      top: top, bottom: 0, label: rec.label || "surface", source: "plane", pri: 1 });
+    if (top < 0.14 || top > 1.6) return;
+    var pts = rec.pts.map(function (pt) { return { x: pt.x, z: pt.z }; });
+    var cand = makeObstacle(pts, top, 0, rec.label || "surface", "plane", 1);
+    if (cand) candidates.push(cand);
   });
   candidates.sort(function (a, b) { return b.pri - a.pri; });
   var obstacles = [];
   candidates.forEach(function (c) {
     var dup = obstacles.some(function (o) {
+      if (obstacleContains(o, c.cx, c.cz, 0.03) ||
+          obstacleContains(c, o.cx, o.cz, 0.03)) return true;
       var ix = Math.max(0, Math.min(c.maxX, o.maxX) - Math.max(c.minX, o.minX));
       var iz = Math.max(0, Math.min(c.maxZ, o.maxZ) - Math.max(c.minZ, o.minZ));
       var inter = ix * iz;
-      var minArea = Math.min((c.maxX - c.minX) * (c.maxZ - c.minZ),
-                             (o.maxX - o.minX) * (o.maxZ - o.minZ));
-      return minArea > 0 && inter / minArea > 0.55;
+      var minArea = Math.min(Math.abs(polySignedArea(obstaclePoly(c))),
+                             Math.abs(polySignedArea(obstaclePoly(o))));
+      return minArea > 0 && inter / minArea > 0.85;
     });
     if (!dup) obstacles.push(c);
   });

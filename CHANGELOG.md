@@ -5,6 +5,23 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.3 — 2026-12-27 2:11 AM ET (prepared locally, not pushed)
+
+- Furniture colliders are footprint polygons instead of AABBs.
+  AABBs were axis-aligned to the local-floor reference space,
+  whose yaw follows head orientation at session start, so
+  colliders inflated/rotated vs the furniture unless the player
+  started facing a wall squarely (yellow-box bug, Michael).
+  Mesh obstacles: convex hull of projected sampled vertices.
+  Plane obstacles: the polygon as drawn in Space Setup. All
+  consumers rewired to polygon math: point-in-obstacle, collision
+  push-out (nearest-edge outward normal), steering avoidance,
+  flame/guide ray vs footprint prism, ground height, hoard
+  tabletop (footprint area + interior spot), debug draw (yellow
+  footprint prism). AABB retained only for broad-phase rejection.
+  Size filters moved from width/depth to footprint area/diameter;
+  dedupe by centroid containment + overlap. 21 offline checks.
+
 ## v2.2 — 2026-12-27 1:43 AM ET (cf02f6e)
 
 Headset feedback on v2.1 (Y toggles debug; diorama toggle works).

@@ -1,8 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.2 live on main, pushed as cf02f6e:
-menu hover ring + 20% larger menu/version/metrics plates;
-white-mesh classification fix). This file describes the game as it
+Last updated: 2026-12-27 (v2.3 prepared locally, not pushed:
+furniture colliders are footprint polygons, not AABBs). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -140,11 +139,18 @@ orientation. This is what gameplay runs on:
   for placement, pathing and collision; since v1.4 it does not occlude
   either. Kept only for the debug overlay and as a no-floor-plane
   bounding-box fallback.
-- **Object meshes** (table, couch, desk, …): contribute axis-aligned
-  bounding-box colliders and depth-only occlusion, so raiders are
-  hidden behind real furniture. Gameplay uses the box, never the raw
-  triangles. An object that exists only in the global mesh (no label,
-  no furniture plane) gets no collider — known gap.
+- **Object meshes** (table, couch, desk, …): contribute footprint-
+  polygon colliders (convex hull of projected sampled vertices;
+  furniture planes contribute their polygon as drawn) and depth-only
+  occlusion, so raiders are hidden behind real furniture. Until
+  v2.3 colliders were AABBs in reference-space axes, whose yaw
+  follows head orientation at session start — start facing a corner
+  and every collider inflated/rotated vs the furniture (Michael's
+  yellow-box bug). Gameplay queries the footprint polygon (point,
+  push-out, segment, ray-vs-prism); raw triangles are touched only
+  once at geometry rebuild. An object that exists only in the
+  global mesh (no label, no furniture plane) gets no collider —
+  known gap.
 
 **Multiple rooms:** Space Setup persists up to 15 scanned rooms and may
 hand the page geometry from more than the active one. WebXR exposes no
@@ -230,7 +236,7 @@ coordinates normally don't overlap the active room).
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback. Currently v2.2 (v2.0 = the stable milestone
+  headset feedback. Currently v2.3 locally (v2.2 live; v2.0 = the stable milestone
   reference point, 29a8c2d; a major bump resets the minor version
   to 0 — see DEVELOPMENT.md).
 - `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,

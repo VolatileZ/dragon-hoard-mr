@@ -204,6 +204,68 @@ check("menu / version / metrics plates scaled +20%", () => {
   assert(html.includes("PlaneGeometry(0.816, 0.408)"), "metrics plate");
 });
 
+/* ---- extracted logic: footprint-polygon obstacles (v2.3) ---- */
+const polyBlock = html.slice(html.indexOf("function pointInPoly("),
+                             html.indexOf("/* ---- wall segments"));
+const pctx = { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) };
+vm.createContext(pctx);
+vm.runInContext(polyBlock, pctx);
+// a 2.0 x 0.9 couch rotated 40 degrees: the old AABB would claim
+// the phantom corners; the footprint must not
+const couchPts = (() => {
+  const a = 40 * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return [[-1, -0.45], [1, -0.45], [1, 0.45], [-1, 0.45]]
+    .map(([x, z]) => ({ x: x * c - z * s, z: x * s + z * c }));
+})();
+const couch = { pts: couchPts, top: 0.9, bottom: 0,
+  minX: -1.1, maxX: 1.1, minZ: -1.1, maxZ: 1.1 };
+
+check("convexHullXZ: hull of a rotated rectangle + interior points", () => {
+  const pts = couchPts.concat([{ x: 0, z: 0 }, { x: 0.2, z: -0.1 }]);
+  const hull = pctx.convexHullXZ(pts);
+  assert.strictEqual(hull.length, 4);
+  const area = Math.abs(pctx.polySignedArea(hull));
+  assert(Math.abs(area - 1.8) < 0.01, "area " + area);
+});
+
+check("obstacleContains: phantom AABB corner is not furniture", () => {
+  assert.strictEqual(pctx.obstacleContains(couch, 0, 0, 0), true);
+  // inside the old AABB, outside the rotated couch
+  assert.strictEqual(pctx.obstacleContains(couch, -1.05, 1.05, 0), false);
+  assert.strictEqual(pctx.obstacleContains(couch, 1.05, -1.05, 0), false);
+  // margin still expands the footprint
+  assert.strictEqual(pctx.obstacleContains(couch, -1.05, 1.05, 1.1), true);
+});
+
+check("obstaclePushOut: inside point exits through nearest edge", () => {
+  const pushed = pctx.obstaclePushOut(couch, 0, 0, 0.1);
+  assert(pushed, "no push");
+  assert.strictEqual(pctx.obstacleContains(couch, pushed.x, pushed.z, 0),
+    false, "still inside after push");
+  const d = pctx.polyEdgeDist(pushed.x, pushed.z, couchPts).d;
+  assert(Math.abs(d - 0.1) < 0.02, "push distance " + d);
+  assert.strictEqual(pctx.obstaclePushOut(couch, 3, 3, 0.1), null);
+});
+
+check("rayObstacleT: hits rotated prism, misses phantom corner", () => {
+  const t = pctx.rayObstacleT({ x: -3, y: 0.5, z: 0 },
+    { x: 1, y: 0, z: 0 }, couch, 0);
+  assert(t !== null && t > 1.5 && t < 2.5, "hit t=" + t);
+  const miss = pctx.rayObstacleT({ x: -3, y: 0.5, z: 1.05 },
+    { x: 1, y: 0, z: 0 }, couch, 0);
+  assert.strictEqual(miss, null, "phantom corner ray hit");
+  const over = pctx.rayObstacleT({ x: -3, y: 1.5, z: 0 },
+    { x: 1, y: 0, z: 0 }, couch, 0);
+  assert.strictEqual(over, null, "ray over the top hit");
+});
+
+check("obstacle consumers use footprint, not AABB slab", () => {
+  assert(html.includes("obstacleContains(o, x, z, margin)"));
+  assert(html.includes("obstaclePushOut(o, obj.x, obj.z, radius)"));
+  assert(html.includes("rayObstacleT(origin, dir, layout.obstacles[i]"));
+  assert(!html.includes("slab test XZ"), "old AABB slab ray test remains");
+});
+
 check("build label is a v<major>.<minor> version", () => {
   assert(/var BUILD_VERSION = "v\d+\.\d+";/.test(html));
 });
