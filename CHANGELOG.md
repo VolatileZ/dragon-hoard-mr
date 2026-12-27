@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.11 — 2026-12-26 11:54 PM ET (prepared, not yet pushed)
+## v1.11 — 2026-12-26 11:54 PM ET (5fb2587)
 
 - Solid-white raiders in the portal: diorama clones captured
   instanceColor=null at startup (created lazily by first
