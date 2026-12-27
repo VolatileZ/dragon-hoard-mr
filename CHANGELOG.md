@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.4 — 2026-12-27 2:33 AM ET (prepared locally, not pushed)
+## v2.4 — 2026-12-27 2:33 AM ET (1dc5635)
 
 - Debug > Portal candidates toggle (default off): every portal
   candidate sampled at placement (7cm along floor edges + wall
