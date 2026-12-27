@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.14 — 2026-12-27 12:18 AM ET (fa82922)
+## v1.14 — 2026-12-27 12:18 AM ET (fa82922; tagged v2 milestone)
 
 - Framed gold counter plaque above each portal showing how much
   gold that portal has collected.
@@ -158,4 +158,4 @@ First build Michael called "great" (room one). Quest 3 WebXR MR via
 GitHub Pages top-level URL. Failed in a second room — the placement
 saga above is the fix path. Parked experiments from this era:
 `option1-mesh-steering` (raw-mesh steering, ~10fps in room two),
-`portal-diorama` (forest portal windows, retest pending).
+`portal-diorama` (forest portal windows; superseded by v1.7).
