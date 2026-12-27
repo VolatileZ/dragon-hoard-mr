@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.13 — 2026-12-27 12:09 AM ET (includes v1.12 prep, never pushed alone)
+## v1.13 — 2026-12-27 12:09 AM ET (a435e75; includes v1.12 prep)
 
 - Diorama render targets 640x640/no-MSAA -> 768x768/2x MSAA
   against shimmer at the seam.

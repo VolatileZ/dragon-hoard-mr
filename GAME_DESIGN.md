@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v1.13, includes unpushed v1.12 prep). This file describes the game as it
+Last updated: 2026-12-27 (v1.13 live, pushed as a435e75; includes v1.12 prep). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
