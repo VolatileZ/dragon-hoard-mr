@@ -215,7 +215,7 @@
    DRAGON HOARD MR — Quest 3 WebXR mixed-reality shooting gallery.
    You are the dragon; tiny fantasy raiders steal gold pieces from
    a hoard near you and escape through two shielded portals.
-   Trigger = rapid flame; squeeze = charged fireball (3s to full).
+   Trigger = rapid flame; squeeze = charged fireball (2s to full).
    Rendering: instanced unit parts (shared geo/materials), pooled
    particles/projectiles/gold, no shadows/post in XR, adaptive
    quality. Desktop/mobile preview simulates a living room.
@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.6";
-var BUILD_TIMESTAMP = "2026-12-27 2:19 PM ET";
+var BUILD_VERSION = "v3.7";
+var BUILD_TIMESTAMP = "2026-12-27 2:32 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -262,7 +262,7 @@ var CFG = {
   maxUnits: 56, goldCount: 30, wavesTotal: 6,
   portalRadius: 0.27225,            // shield dome radius (v1 0.495 -> halved -> +10%)
   breathMax: 100, flameCost: 3, fireballCost: 20, breathRegen: 26, // per sec, generous
-  holdMs: 500, rapidPerSec: 6, chargeSec: 3, flameSpeed: 13.5, fireballSpeed: 4.86, fireballGrav: -3.24,
+  holdMs: 500, rapidPerSec: 9, chargeSec: 2, flameSpeed: 13.5, fireballSpeed: 4.86, fireballGrav: -3.24,
   blastRadius: 0.351,               // explosion radius (was 0.39)
   flameRange: 9
 };

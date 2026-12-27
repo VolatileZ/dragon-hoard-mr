@@ -5,6 +5,10 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.7 — 2026-12-27 2:32 PM ET
+
+- Primary rapid fire 6/s -> 9/s; fireball charge 3s -> 2s.
+
 ## v3.6 — 2026-12-27 2:19 PM ET
 
 - Controls split: trigger = rapid flame (6/s while held);
