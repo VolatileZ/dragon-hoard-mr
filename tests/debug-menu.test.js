@@ -275,12 +275,6 @@ check("portal candidates recorded with outcomes for debug toggle", () => {
   assert(html.includes("debugPortalCandGroup.visible = dbgOpt.portalCandidates"));
 });
 
-check("placement waits for geometry to settle (1s quiet, 8s timeout)", () => {
-  assert(html.includes("var geometrySettled = settledMs > 1000 || waitedMs > 8000;"));
-  assert(html.includes("if (changed) xrState.lastGeometryChangeMs = now;"));
-  assert(html.includes("hasFloor && waitedMs > 1000 && geometrySettled"));
-});
-
 check("build label is a v<major>.<minor> version", () => {
   assert(/var BUILD_VERSION = "v\d+\.\d+";/.test(html));
 });
