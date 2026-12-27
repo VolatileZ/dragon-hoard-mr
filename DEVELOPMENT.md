@@ -18,9 +18,11 @@ them. Design lives in GAME_DESIGN.md, history in CHANGELOG.md.
   doc sync go in a SINGLE push-files call (one approval card) —
   never a second push just to record the commit hash in docs.
   Changelog entries therefore don't carry their own commit hash.
-  Reply that it's pushed as soon as the push lands; run
-  verification checks (live hash etc.) after, and report when
-  they finish.
+  Reply that it's pushed as soon as the push lands — link first,
+  so Michael can test immediately; verification (live hash etc.)
+  runs in the background after the reply and is reported when it
+  finishes, flagging immediately if it fails. Never hold the
+  reply for verification.
 - One change at a time where practical; Michael may explicitly batch.
 - If a change hits snags, stop and ask Michael for advice — don't
   plow through it. Same when he asks for an audit/report: report
