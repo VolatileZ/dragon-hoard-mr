@@ -318,6 +318,13 @@ check("monotonic multi-part entity merge (v2.9)", () => {
   assert(html.includes("waitedMs > 2500"));
 });
 
+check("tall furniture not filtered/classified ceiling (v2.10 shelf)", () => {
+  assert(html.includes("top > 2.45"));
+  assert(!html.includes("top > 1.9"));
+  assert(html.includes("shelf|storage|cabinet"));
+  assert(html.includes("(e.top - (e.bottom || 0)) * 100"));
+});
+
 check("build label is a v<major>.<minor> version", () => {
   assert(/var BUILD_VERSION = "v\d+\.\d+";/.test(html));
 });

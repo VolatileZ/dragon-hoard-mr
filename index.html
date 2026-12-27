@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.9";
-var BUILD_TIMESTAMP = "2026-12-27 10:18 AM ET";
+var BUILD_VERSION = "v2.10";
+var BUILD_TIMESTAMP = "2026-12-27 10:46 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1568,7 +1568,10 @@ function addObjectDebugLabels() {
       .filter(function (v, i, a) { return a.indexOf(v) === i; }).join("+");
     var spr = debugObjectLabel(
       [(e.label || "(unlabeled)") + " [" + srcs + "]",
-       sizeCm(e), "COLLIDER " + e.parts.length + " part" +
+       Math.round((e.maxX - e.minX) * 100) + "x" +
+         Math.round((e.maxZ - e.minZ) * 100) + "x" +
+         Math.round((e.top - (e.bottom || 0)) * 100) + "cm",
+       "COLLIDER " + e.parts.length + " part" +
          (e.parts.length === 1 ? "" : "s")],
       true);
     spr.position.set(e.cx, layout.floorY + e.top + 0.20, e.cz);
@@ -6285,6 +6288,12 @@ function planeKind(label, orientation, centerY) {
   if (l === "floor") return "floor";
   if (l === "ceiling") return "ceiling";
   if (l === "wall" || l === "door" || l === "window") return "wall";
+  // Labeled furniture is furniture at any height: a 2.04m shelf's
+  // top plane was classified "ceiling" by the >2.0m rule below
+  // (Michael, v2.9). Label beats height heuristic.
+  if (/table|desk|couch|sofa|chair|bed|shelf|storage|cabinet|wardrobe|dresser|bookshelf/.test(l)) {
+    return "furniture";
+  }
   if (orientation === "vertical") return "wall";
   if (orientation === "horizontal") {
     if (centerY < 0.14) return "floor";
@@ -6711,7 +6720,7 @@ function rebuildRoomModel() {
     }
     var a = rec.aabb;
     var top = a.maxY - layout.floorY, bottom = Math.max(0, a.minY - layout.floorY);
-    if (top < 0.12 || top > 1.9) {
+    if (top < 0.12 || top > 2.45) {
       audit.filtered++;
       rec.derivation = "FILTERED top " + top.toFixed(2) + "m";
       return;
@@ -6731,7 +6740,7 @@ function rebuildRoomModel() {
     rec.derivation = "kind " + rec.kind;
     if (rec.kind !== "furniture") return;
     var top = rec.center.y - layout.floorY;
-    if (top < 0.14 || top > 1.6) {
+    if (top < 0.14 || top > 2.45) {
       audit.filtered++;
       rec.derivation = "FILTERED top " + top.toFixed(2) + "m";
       return;
