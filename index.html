@@ -175,7 +175,13 @@
     <button id="xrBtn" class="primary" disabled>Enter Mixed Reality</button>
     <a id="xrEscapeTop" class="btnLink primary" href="" target="_top" rel="noopener" style="display:none">Open full page, then Enter MR</a>
     <button id="playBtn">Play preview (no headset)</button>
+    <button id="buildsBtn" style="display:none">Builds</button>
     <a id="xrEscapeTab" class="btnLink" href="" target="_blank" rel="noopener" style="display:none">Open in new tab instead</a>
+  </div>
+  <div id="buildsPanel" style="display:none">
+    <p class="rules"><b>Branch builds</b> — pick one to load it.</p>
+    <div id="buildsList"></div>
+    <div class="btnRow"><button id="buildsBackBtn">Back</button></div>
   </div>
   <div id="xrStatus">Checking for WebXR… On Quest 3, open this page in the Quest Browser and tap
     “Enter Mixed Reality” for passthrough in your real room. It asks permission to read your room
@@ -241,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.17";
-var BUILD_TIMESTAMP = "2026-12-27 12:04 PM ET";
+var BUILD_VERSION = "v2.18";
+var BUILD_TIMESTAMP = "2026-12-27 12:14 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -7334,6 +7340,51 @@ spawnAttract();
 recountGold();
 updateHudDom();
 renderer.setAnimationLoop(animate);
+
+/* Build picker (v2.18): main menu "Builds" button appears only
+   when builds/manifest.json exists with entries. Branch builds
+   live under builds/<branch>/, so their relative fetch 404s and
+   no button shows. Selecting navigates to the sub-URL. */
+(function initBuildPicker() {
+  var btn = document.getElementById("buildsBtn");
+  var panel = document.getElementById("buildsPanel");
+  var list = document.getElementById("buildsList");
+  if (!btn || !panel || !list || typeof fetch !== "function") return;
+  fetch("builds/manifest.json", { cache: "no-store" })
+    .then(function (r) { if (!r.ok) throw new Error("no manifest"); return r.json(); })
+    .then(function (data) {
+      var builds = (data && data.builds) || [];
+      if (!builds.length) return;
+      btn.style.display = "";
+      builds.forEach(function (b) {
+        var row = document.createElement("div");
+        row.className = "btnRow";
+        var a = document.createElement("a");
+        a.className = "btnLink";
+        a.href = "builds/" + b.branch + "/";
+        a.textContent = b.branch + (b.note ? " — " + b.note : "") +
+          (b.date ? " (" + b.date + ")" : "");
+        row.appendChild(a);
+        list.appendChild(row);
+      });
+      var cardKids = Array.prototype.slice.call(
+        document.getElementById("card").children);
+      btn.addEventListener("click", function () {
+        cardKids.forEach(function (el) {
+          if (el !== panel) el.style.display = "none";
+        });
+        panel.style.display = "";
+      });
+      document.getElementById("buildsBackBtn")
+        .addEventListener("click", function () {
+          panel.style.display = "none";
+          cardKids.forEach(function (el) {
+            if (el !== panel) el.style.display = "";
+          });
+        });
+    })
+    .catch(function () { /* no manifest: no button */ });
+})();
 </script>
 </body>
 </html>
