@@ -5,6 +5,12 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.1 — 2026-12-27 1:29 PM ET
+
+- Portal placement variety: quality pool (clear candidates within
+  0.6 of best score) picked at random; restart re-places portals
+  with soft penalty near previous spots.
+
 ## v3.0 — 2026-12-27 12:26 PM ET
 
 - Major milestone: monotonic multi-part room model (v2.9–v2.10),

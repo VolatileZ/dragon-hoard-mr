@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.0";
-var BUILD_TIMESTAMP = "2026-12-27 12:26 PM ET";
+var BUILD_VERSION = "v3.1";
+var BUILD_TIMESTAMP = "2026-12-27 1:29 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -3960,6 +3960,20 @@ function startWave(wave) {
   AudioSys.wave();
   hudDirty = true; updateHudDom();
 }
+function replacePortalsForNewGame() {
+  if (!G.inXR || !xrState.layoutPlaced || !layout.wantPortals ||
+      !xrState.playerPos) return;
+  layout.prevPortals = [layout.portals[0].clone(),
+                        layout.portals[1].clone()];
+  portalCandidateDebug = [];
+  var snapA = snapPortalToBoundary(layout.wantPortals[0], layout.hoard,
+    xrState.playerPos, null, 0);
+  var snapB = snapPortalToBoundary(layout.wantPortals[1], layout.hoard,
+    xrState.playerPos, snapA.pos, 1);
+  setLayout(layout.hoard.clone(), snapA.pos, snapB.pos, layout.bounds,
+    [snapA.dir, snapB.dir]);
+  rebuildDebugStatic();
+}
 function prepareReady() {
   // Load gold/portals in and wait: player looks around, trigger
   // begins. Used after placement and after end-game restart.
@@ -5115,7 +5129,10 @@ for (var ci = 0; ci < 2; ci++) {
       if (G.mode === "menu") { startGame(); return; }
       if (G.mode === "over") {
         // back to ready prompt: look around, trigger begins
-        if (G.time - (G.endedAt || 0) > 1.5) prepareReady();
+        if (G.time - (G.endedAt || 0) > 1.5) {
+          replacePortalsForNewGame();
+          prepareReady();
+        }
         return;
       }
       triggerDown("xr" + idx);
@@ -5799,6 +5816,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx)
   var desiredPlayerDist = Math.hypot(desired.x - playerPos.x, desired.z - playerPos.z);
   var best = null, bestScore = 1e9;
   var bestClear = null, bestClearScore = 1e9;  // furniture-unblocked tier
+  var clearPool = [], blockedPool = [];
   for (var e = 0; e < edges.length; e++) {
     var ed = edges[e];
     var ex = ed.bx - ed.ax, ez = ed.bz - ed.az;
@@ -5872,6 +5890,15 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx)
         // tier shifts along the wall; fallback scoring unchanged.
         if (segmentOccludedByFurniture(playerPos.x, playerPos.z,
               px + inx * 0.10, pz + inz * 0.10)) blocked++;
+        // variety (v3.1): penalize spots near last game's portals
+        // (soft, distance-based — small rooms may have no choice)
+        if (layout.prevPortals) {
+          for (var pp = 0; pp < layout.prevPortals.length; pp++) {
+            var dPrev = Math.hypot(px - layout.prevPortals[pp].x,
+                                   pz - layout.prevPortals[pp].z);
+            if (dPrev < 1.2) score += (1.2 - dPrev) * 1.5;
+          }
+        }
         var effScore = score + blocked * 2.5 + ed.src +
           (fullFace ? 0 : 0.55);
         candRec.status = blocked === 0 ? "clear" : "blocked";
@@ -5881,6 +5908,8 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx)
           pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
           dir: new THREE.Vector3(inx, 0, inz), rec: candRec
         };
+        cand.effScore = effScore;
+        (blocked === 0 ? clearPool : blockedPool).push(cand);
         if (effScore < bestScore) { bestScore = effScore; best = cand; }
         // Unblocked tier (Michael, v1.6): a portal whose dome/exit is
         // clear of furniture always beats a blocked one — the search
@@ -5893,8 +5922,24 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx)
       }
     }
   }
-  if (bestClear) { bestClear.rec.status = "chosen"; return bestClear; }
-  if (best) { best.rec.status = "chosen"; return best; }
+  // Variety pool (v3.1): any clear candidate within the quality
+  // threshold of the best is "good"; pick uniformly at random so
+  // portals don't land in the same spot every game. Other-portal
+  // separation is already in the score, so pair collisions are
+  // penalized before pooling.
+  var pool = clearPool.length ? clearPool : blockedPool;
+  if (pool.length) {
+    var poolBest = 1e9;
+    for (var pi2 = 0; pi2 < pool.length; pi2++) {
+      poolBest = Math.min(poolBest, pool[pi2].effScore);
+    }
+    var good = pool.filter(function (c) {
+      return c.effScore <= poolBest + 0.6;
+    });
+    var pick = good[Math.floor(Math.random() * good.length)];
+    pick.rec.status = "chosen";
+    return pick;
+  }
   // No boundary spot passed: stand the dome fully inside the room,
   // at the spot nearest the desired one that passes the SAME
   // footprint / wall-sightline / route tests (the old fallback took
@@ -6180,6 +6225,7 @@ function computeRoomLayout(pos, fwd) {
   // portal domes attach to the inside of a wall/boundary, whole
   // footprint in bounds; snap B with A known so the pair stays apart
   portalCandidateDebug = [];
+  layout.wantPortals = [wantA.clone(), wantB.clone()];
   var snapA = snapPortalToBoundary(wantA, hoard, pos, null, 0);
   var snapB = snapPortalToBoundary(wantB, hoard, pos, snapA.pos, 1);
   var pA = snapA.pos, pB = snapB.pos;

@@ -1,7 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v3.0: monotonic room model,
-loading/ready flow, unified wall panel, branch-build hosting). This file describes the game as it
+Last updated: 2026-12-27 (v3.1: portal placement variety). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -65,7 +64,13 @@ stragglers fleeing so a wave can never soft-lock.
   room. Placement shifts along walls until the dome/exit is clear of
   furniture — an unblocked candidate always beats a blocked one; the
   old best-score placement is only the fallback if every candidate is
-  blocked. The dome interior is shielded: raiders inside can't be shot;
+  blocked. Variety (v3.1): clear candidates within 0.6 score of
+  the best form a quality pool, picked uniformly at random (always,
+  including first game); restart re-places portals with a soft
+  distance penalty near last game's spots. Sightlines: wall
+  crossing is a hard test, furniture occlusion counts as blocked;
+  no head-facing LoS check (world-locked by design). The dome
+  interior is shielded: raiders inside can't be shot;
   carriers must cross the dome to the wall face to escape.
 - Portal dioramas (v1.7): each portal semicircle is a window into a
   small, completely still grass-clearing diorama (same diorama reused for
@@ -268,7 +273,7 @@ coordinates normally don't overlap the active room).
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback. Currently v3.0 (v2.0 = the stable milestone
+  headset feedback. Currently v3.1 (v2.0 = the stable milestone
   reference point, 29a8c2d; a major bump resets the minor version
   to 0 — see DEVELOPMENT.md).
 - `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,

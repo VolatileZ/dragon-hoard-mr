@@ -271,7 +271,7 @@ check("obstacle consumers use footprint, not AABB slab", () => {
 check("portal candidates recorded with outcomes for debug toggle", () => {
   assert(html.includes("portalCandidateDebug.push(candRec)"));
   assert(html.includes('candRec.status = blocked === 0 ? "clear" : "blocked"'));
-  assert(html.includes('bestClear.rec.status = "chosen"'));
+  assert(html.includes('pick.rec.status = "chosen"'));
   assert(html.includes("debugPortalCandGroup.visible = dbgOpt.portalCandidates"));
 });
 
@@ -347,6 +347,13 @@ check("build picker + unified panel, no dead UI (v2.18/v3.0)", () => {
   assert(!html.includes("showEndPanel"));
   assert(html.includes('G.mode === "loading"'));
   assert(html.includes('G.mode === "over"'));
+});
+
+check("portal variety pool + restart re-place (v3.1)", () => {
+  assert(html.includes("clearPool"));
+  assert(html.includes("poolBest + 0.6"));
+  assert(html.includes("layout.prevPortals"));
+  assert(html.includes("replacePortalsForNewGame"));
 });
 
 check("build label is a v<major>.<minor> version", () => {
