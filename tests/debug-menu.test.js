@@ -296,6 +296,18 @@ check("mesh/plane pose drift recomputes baked world geometry", () => {
   assert(html.includes("rec.poseMatrix = Array.prototype.slice.call(pm);"));
 });
 
+check("object debug labels show label, cm size, derivation verdict", () => {
+  assert(html.includes("function debugObjectLabel(lines, ok)"));
+  assert(html.includes("addObjectDebugLabels();"));
+  assert(html.includes('rec.derivation = "COLLIDER"'));
+  assert(html.includes('rec.derivation = "DEDUPED"'));
+  assert(html.includes('"FILTERED " + obstacleRejectReason'));
+});
+
+check("portal candidates only sample active-room walls", () => {
+  assert(html.includes("polyEdgeDist(mx, mz, layout.floorPoly).d > 0.35"));
+});
+
 check("build label is a v<major>.<minor> version", () => {
   assert(/var BUILD_VERSION = "v\d+\.\d+";/.test(html));
 });

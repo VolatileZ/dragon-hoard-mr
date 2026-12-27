@@ -5,6 +5,18 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.8 — 2026-12-27 9:13 AM ET
+
+- Debug object labels: every furniture-ish mesh/plane record gets
+  a floating label — Quest label + source, bounding-box size in
+  cm, and obstacle-derivation verdict (COLLIDER green; FILTERED
+  with reason / DEDUPED / kind in red). v2.7 did not fix missing
+  colliders (blue top surface, no yellow box); this makes the
+  failing step visible in-headset.
+- Portal candidates sample only active-room walls (midpoint inside
+  the player's floor outline or within 0.35m); other rooms' walls
+  no longer sampled/shown.
+
 ## v2.7 — 2026-12-27 3:23 AM ET (28daae3)
 
 - Startup sequencing refactor (Michael's overnight brief: missing

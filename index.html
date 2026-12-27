@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.7";
-var BUILD_TIMESTAMP = "2026-12-27 3:23 AM ET";
+var BUILD_VERSION = "v2.8";
+var BUILD_TIMESTAMP = "2026-12-27 9:13 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1284,7 +1284,10 @@ function disposeDebugChildren(group) {
     group.remove(c);
     c.traverse(function (n) {
       if (n.geometry) n.geometry.dispose();
-      if (n.material) n.material.dispose();
+      if (n.material) {
+        if (n.material.map) n.material.map.dispose();
+        n.material.dispose();
+      }
     });
   }
 }
@@ -1468,10 +1471,70 @@ function rebuildPortalCandidateDebug() {
   points.renderOrder = 39; points.frustumCulled = false;
   debugPortalCandGroup.add(points);
 }
+/* Per-object debug label: what Quest says it is, bounding-box size
+   in cm, and the obstacle-derivation verdict (COLLIDER / FILTERED
+   reason / DEDUPED / kind). Added v2.8 to hunt objects with a blue
+   top surface but no yellow collider. */
+function debugObjectLabel(lines, ok) {
+  var c = document.createElement("canvas");
+  c.width = 512; c.height = 176;
+  var g = c.getContext("2d");
+  g.fillStyle = ok ? "rgba(10,40,18,0.82)" : "rgba(52,14,10,0.85)";
+  g.beginPath(); g.roundRect(4, 4, c.width - 8, c.height - 8, 18); g.fill();
+  g.strokeStyle = ok ? "rgba(80,255,140,0.7)" : "rgba(255,110,80,0.8)";
+  g.lineWidth = 4; g.stroke();
+  g.fillStyle = "#ffffff"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = "bold 44px sans-serif";
+  g.fillText(lines[0], c.width / 2, 42);
+  g.font = "40px sans-serif";
+  g.fillText(lines[1], c.width / 2, 92);
+  g.font = "bold 40px sans-serif";
+  g.fillStyle = ok ? "#7dff9e" : "#ffb59e";
+  g.fillText(lines[2], c.width / 2, 140);
+  var tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  var spr = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: tex, transparent: true, depthTest: false, depthWrite: false }));
+  spr.scale.set(0.62, 0.213, 1);
+  spr.renderOrder = 38;
+  return spr;
+}
+function addObjectDebugLabels() {
+  function sizeCm(a) {
+    return Math.round((a.maxX - a.minX) * 100) + "x" +
+           Math.round((a.maxZ - a.minZ) * 100) + "x" +
+           Math.round((a.maxY - a.minY) * 100) + "cm";
+  }
+  room.meshRecords.forEach(function (rec) {
+    if (rec.isWhiteMesh || !rec.aabb) return;
+    var l = rec.label || "(unlabeled)";
+    if (l === "floor" || l === "ceiling" || l === "wall" ||
+        l === "door" || l === "window") return;
+    var spr = debugObjectLabel(
+      [l + " [mesh]", sizeCm(rec.aabb), rec.derivation || "?"],
+      rec.derivation === "COLLIDER");
+    spr.position.set((rec.aabb.minX + rec.aabb.maxX) / 2,
+      rec.aabb.maxY + 0.20, (rec.aabb.minZ + rec.aabb.maxZ) / 2);
+    debugStaticGroup.add(spr);
+  });
+  room.planeRecords.forEach(function (rec) {
+    if (!rec.aabb || !rec.center) return;
+    var l = rec.label || "(unlabeled)";
+    var furnitureish = rec.kind === "furniture" ||
+      /table|desk|couch|sofa|chair|bed|shelf|cabinet|storage/.test(l);
+    if (!furnitureish) return;
+    var spr = debugObjectLabel(
+      [l + " [plane]", sizeCm(rec.aabb), rec.derivation || "?"],
+      rec.derivation === "COLLIDER");
+    spr.position.set(rec.center.x, rec.aabb.maxY + 0.20, rec.center.z);
+    debugStaticGroup.add(spr);
+  });
+}
 function rebuildDebugStatic() {
   disposeDebugChildren(debugStaticGroup);   // room-geometry markers
   disposeDebugChildren(debugGameGroup);     // portal/hoard/center/player markers
   rebuildPortalCandidateDebug();
+  addObjectDebugLabels();
   var fy = layout.floorY;
   if (room.source === "preview") {
     var b0 = layout.bounds;
@@ -5603,6 +5666,17 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx)
     if (w.label === "door" || w.label === "window") continue;
     if (w.minY > layout.floorY + 0.30 || w.maxY < layout.floorY + 0.60) continue;
     if (Math.hypot(w.bx - w.ax, w.bz - w.az) < 0.65) continue;
+    // Active room only: Space Setup may hand over other rooms' walls
+    // (no room ID exposed). A portal candidate must belong to the
+    // player's floor outline — midpoint inside it or within 0.35m
+    // (closet walls trace inside the outline; shared walls sit on
+    // its edge). Hard tests rejected these anyway; this stops
+    // sampling/showing candidates in the other room (Michael, v2.7).
+    if (hasPoly) {
+      var mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
+      if (!pointInPoly(mx, mz, layout.floorPoly) &&
+          polyEdgeDist(mx, mz, layout.floorPoly).d > 0.35) continue;
+    }
     edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, inx: 0, inz: 0, src: 0.05 });
   }
   if (!edges.length) {
@@ -6501,10 +6575,14 @@ function rebuildRoomModel() {
   // Mesh -> convex hull of projected sampled vertices; plane ->
   // the polygon as drawn. min/max kept as the polygon's AABB for
   // broad-phase rejection and log display only.
+  var obstacleRejectReason = "";
   function makeObstacle(pts, top, bottom, label, source, pri) {
-    if (!pts || pts.length < 3) return null;
+    if (!pts || pts.length < 3) { obstacleRejectReason = "pts<3"; return null; }
     var area = Math.abs(polySignedArea(pts));
-    if (area < 0.02 || area > 6.5) return null;
+    if (area < 0.02 || area > 6.5) {
+      obstacleRejectReason = "area " + area.toFixed(2) + "m2";
+      return null;
+    }
     var minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9, diam = 0;
     for (var i = 0; i < pts.length; i++) {
       minX = Math.min(minX, pts[i].x); maxX = Math.max(maxX, pts[i].x);
@@ -6514,7 +6592,10 @@ function rebuildRoomModel() {
           Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z));
       }
     }
-    if (diam < 0.15 || diam > 3.8) return null;
+    if (diam < 0.15 || diam > 3.8) {
+      obstacleRejectReason = "diam " + diam.toFixed(2) + "m";
+      return null;
+    }
     var cen = polyCentroid(pts);
     return { pts: pts, cx: cen.x, cz: cen.z,
       minX: minX, maxX: maxX, minZ: minZ, maxZ: maxZ,
@@ -6526,24 +6607,50 @@ function rebuildRoomModel() {
     filtered: 0, deduped: 0, accepted: 0 };
   room.meshRecords.forEach(function (rec) {
     var l = rec.label;
-    if (rec.isWhiteMesh || l === "floor" || l === "ceiling" ||
-        l === "wall" || l === "door" || l === "window") return;
+    rec.derivation = "";
+    if (rec.isWhiteMesh) { rec.derivation = "white mesh"; return; }
+    if (l === "floor" || l === "ceiling" ||
+        l === "wall" || l === "door" || l === "window") {
+      rec.derivation = "skip label " + l;
+      return;
+    }
     var a = rec.aabb;
     var top = a.maxY - layout.floorY, bottom = Math.max(0, a.minY - layout.floorY);
-    if (top < 0.12 || top > 1.9) { audit.filtered++; return; }
+    if (top < 0.12 || top > 1.9) {
+      audit.filtered++;
+      rec.derivation = "FILTERED top " + top.toFixed(2) + "m";
+      return;
+    }
     var cand = makeObstacle(convexHullXZ(rec.footPts || []),
       top, bottom, l || "furniture", "mesh", 2);
-    if (cand) { candidates.push(cand); audit.meshCand++; }
-    else audit.filtered++;
+    if (cand) {
+      cand.rec = rec;
+      rec.derivation = "candidate";
+      candidates.push(cand); audit.meshCand++;
+    } else {
+      audit.filtered++;
+      rec.derivation = "FILTERED " + obstacleRejectReason;
+    }
   });
   room.planeRecords.forEach(function (rec) {
+    rec.derivation = "kind " + rec.kind;
     if (rec.kind !== "furniture") return;
     var top = rec.center.y - layout.floorY;
-    if (top < 0.14 || top > 1.6) { audit.filtered++; return; }
+    if (top < 0.14 || top > 1.6) {
+      audit.filtered++;
+      rec.derivation = "FILTERED top " + top.toFixed(2) + "m";
+      return;
+    }
     var pts = rec.pts.map(function (pt) { return { x: pt.x, z: pt.z }; });
     var cand = makeObstacle(pts, top, 0, rec.label || "surface", "plane", 1);
-    if (cand) { candidates.push(cand); audit.planeCand++; }
-    else audit.filtered++;
+    if (cand) {
+      cand.rec = rec;
+      rec.derivation = "candidate";
+      candidates.push(cand); audit.planeCand++;
+    } else {
+      audit.filtered++;
+      rec.derivation = "FILTERED " + obstacleRejectReason;
+    }
   });
   candidates.sort(function (a, b) { return b.pri - a.pri; });
   var obstacles = [];
@@ -6558,7 +6665,13 @@ function rebuildRoomModel() {
                              Math.abs(polySignedArea(obstaclePoly(o))));
       return minArea > 0 && inter / minArea > 0.85;
     });
-    if (!dup) obstacles.push(c); else audit.deduped++;
+    if (!dup) {
+      obstacles.push(c);
+      if (c.rec) c.rec.derivation = "COLLIDER";
+    } else {
+      audit.deduped++;
+      if (c.rec) c.rec.derivation = "DEDUPED";
+    }
   });
   audit.accepted = obstacles.length;
   room.obstacleAudit = audit;
