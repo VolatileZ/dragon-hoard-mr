@@ -247,7 +247,7 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.8-anim.3";
+var BUILD_VERSION = "v3.8-anim.4";
 var BUILD_TIMESTAMP = "2026-12-27 4:17 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
@@ -1248,7 +1248,7 @@ var debugOn = false;
    Defaults: dioramas on (the real game), room geometry on, the rest
    off — entering debug shows geometry only, no log/markers/white mesh. */
 var dbgOpt = {
-  dioramas: false,  // animations branch: portals black/off initially        // Game: portal diorama rendering
+  dioramas: true,  // animations branch: dioramas on (anim.4)        // Game: portal diorama rendering
   log: false,            // Debug: diagnostics ("log") panel
   gameObjects: false,    // Debug: portal/hoard/center/player markers
   portalCandidates: false, // Debug: every portal candidate considered
@@ -3988,16 +3988,19 @@ function poseUnit(u, time) {
     } else {
       J.shoulderL.rotation.x = lerp(J.shoulderL.rotation.x, -2.95, up) + wig;
       J.shoulderR.rotation.x = lerp(J.shoulderR.rotation.x, -2.95, up) - wig;
-      J.shoulderL.rotation.z = -0.55 + wig * 0.7;
-      J.shoulderR.rotation.z = 0.55 - wig * 0.7;
+      J.shoulderL.rotation.z = -0.22 + wig * 0.7;
+      J.shoulderR.rotation.z = 0.22 - wig * 0.7;
       J.elbowL.rotation.x = -0.25 + wig; J.elbowR.rotation.x = -0.25 - wig;
       J.torso.rotation.z = wig * 0.55;
       J.head.rotation.z = -wig * 0.8;
       J.head.rotation.x = -0.28 * up;
       bob = Math.abs(Math.sin(t * 13)) * h * 0.03 * (1 - dk);
-      lean = -0.08 * up;
-      J.hipL.rotation.x = wig * 0.4; J.hipR.rotation.x = -wig * 0.4;
-      J.kneeL.rotation.x = 0.18; J.kneeR.rotation.x = 0.18;
+      lean = 0.22 * up;
+      liftY = -h * 0.10 * up;
+      squash = 1 - 0.10 * up;
+      J.hipL.rotation.x = -0.55 * up + wig * 0.4;
+      J.hipR.rotation.x = -0.55 * up - wig * 0.4;
+      J.kneeL.rotation.x = 0.85 * up; J.kneeR.rotation.x = 0.85 * up;
     }
   } else if (u.state === "stunned") {
     var kk = clamp(u.stateT * 5, 0, 1);
@@ -4007,7 +4010,14 @@ function poseUnit(u, time) {
     J.hipL.rotation.x = -0.4; J.hipR.rotation.x = 0.3;
     J.kneeL.rotation.x = 0.5; J.kneeR.rotation.x = 0.7;
   } else if (u.state === "launched") {
-    lean = u.tumble; roll = u.tumble * 0.6;
+    var lt = clamp(u.stateT / 0.55, 0, 1);
+    var easeT = lt * lt * (3 - 2 * lt);
+    var spd = Math.hypot(u.vx, u.vz) || 1;
+    var fwdX = Math.sin(u.yaw), fwdZ = Math.cos(u.yaw);
+    var fDot = (u.vx * fwdX + u.vz * fwdZ) / spd;   // +1 knocked forward
+    var sDot = (u.vx * fwdZ - u.vz * fwdX) / spd;   // side component
+    lean = easeT * 1.15 * fDot;
+    roll = easeT * 1.15 * sDot;
     J.shoulderL.rotation.x = -2.6 + Math.sin(t * 18) * 0.5;
     J.shoulderR.rotation.x = -2.6 + Math.cos(t * 17) * 0.5;
     J.hipL.rotation.x = Math.sin(t * 15) * 0.8;
@@ -4350,7 +4360,7 @@ function updateDying(dt, time) {
       }
       if (Math.random() < 0.9)
         burst(d.x, d.y + d.h * 0.4, d.z, 2, 0.05, 0.7,
-          [0x616161, 0x9e9e9e], -0.35, 0.22);
+          [0x1a120b, 0x3e2723, 0x5d4037], -0.35, 0.22);
     }
     /* candle flame follows the body (knight: from hit side, down with him) */
     var fk = Math.sin(Math.min(k * 1.12, 1) * Math.PI);
@@ -4368,7 +4378,7 @@ function updateDying(dt, time) {
       burst(d.x + (Math.random() - 0.5) * d.h * 0.5,
         d.y + d.h * (0.4 + Math.random() * 0.7),
         d.z + (Math.random() - 0.5) * d.h * 0.5,
-        1, 0.03, 0.8, [0x757575, 0xbdbdbd], -0.5, 0.2);
+        1, 0.03, 0.8, [0x212121, 0x4e342e, 0x6d4c41], -0.5, 0.2);
   }
   if (dying.length) flushUnitSlots();
 }
@@ -5210,7 +5220,7 @@ function stunUnit(u, duration, dropGold) {
   }
   u.state = "stunned"; u.stateT = 0; u.stunT = Math.max(u.stunT, duration);
   u.castTarget = -1;
-  burst(u.x, u.y + u.h * 1.05, u.z, 4, 0.2, 0.55, [0xffe082, 0xffffff], -0.4, 0.1);
+  burst(u.x, u.y + u.h * 1.05, u.z, 4, 0.2, 0.55, [0x3e2723, 0x212121], -0.4, 0.1);
 }
 /* solid unblocked hit: drop gold, hurt, maybe vaporize */
 function hitUnit(u, dmg, fromX, fromZ) {

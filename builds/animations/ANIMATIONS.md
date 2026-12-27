@@ -216,3 +216,5 @@ no page errors (file:// manifest fetch aside).
 v3.6-anim.2: death = freeze final frame + candle flame + ash/dust disintegrate upward (no shrink); knight shields 28% wider; rebased on v3.6 controls. Michael: FPS fine on anim.1.
 
 v3.8-anim.3: death v2 hands-up wiggle (staff/pickaxe raised), knight falls backward, quick black ash, localized part scatter falling + dust up, 3-layer 80% opaque churn flame following body; primary impact flames half-size 0.45s.
+
+v3.8-anim.4: death crouch + straighter arms, black/brown ash, knockback eased + directional tumble (fwd/back/side from velocity), portal dioramas ON.
