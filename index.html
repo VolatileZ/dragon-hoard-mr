@@ -577,6 +577,7 @@ positionLayoutProps();
 var room = {
   source: "preview",          // preview | waiting | planes+meshes | planes | meshes | fallback
   floorPoly: null, floorBounds: null, floorY: 0,
+  floorPlanePolys: [],  // [{poly, area}] every floor-kind plane, as rendered green
   planeRecords: new Map(), meshRecords: new Map(),
   planeLabels: {}, meshLabels: {},
   enabledFeatures: [], captureRequested: false,
@@ -1158,7 +1159,9 @@ function rebuildDebugStatic() {
     var pts = layout.floorPoly.map(function (p) {
       return new THREE.Vector3(p.x, fy + 0.02, p.z);
     });
-    debugStaticGroup.add(debugLine(pts, 0x2eff7a, 1, true));
+    // lime outline = placement floor outline; green fill = detected
+    // floor plane(s). They are different data and can differ.
+    debugStaticGroup.add(debugLine(pts, 0xd8ff3d, 1, true));
   }
   if (room.source !== "preview" && room.source !== "waiting" &&
       !(layout.floorPoly && layout.floorPoly.length >= 3)) {
@@ -1278,6 +1281,10 @@ function debugLines() {
       fmtM(layout.roomCenter.x) + ", " + fmtM(layout.roomCenter.z) +
       "  player@place: " + fmtM(layout.hoardPlayer.x) + ", " +
       fmtM(layout.hoardPlayer.z));
+    lines.push("center in green floor plane: " +
+      (pointInFloorPlanes(layout.roomCenter.x, layout.roomCenter.z)
+        ? "yes" : "NO") +
+      "  floor planes: " + (room.floorPlanePolys ? room.floorPlanePolys.length : 0));
     lines.push("expected hoard (40% center->player): " +
       fmtM(layout.hoardExpected.x) + ", " + fmtM(layout.hoardExpected.z) +
       "  actual offset: " + fmtM(hoardOffset) + "m");
@@ -1297,7 +1304,8 @@ function debugLines() {
       "m wide, whole panel " + (xrState.hudClear ? "clear" : "NOT clear"));
   }
   if (room.note) lines.push(room.note);
-  lines.push("legend: green=floor orange=wall cyan=center/table");
+  lines.push("legend: green fill=floor plane, lime=placement outline");
+  lines.push("orange=wall cyan=center/table");
   lines.push("white sphere=expected hoard, white line=center->player");
   lines.push("magenta=couch/chair yellow=door/window");
   lines.push("blue=room mesh red/yellow=collider box");
@@ -3762,7 +3770,7 @@ function clearRoomRecords() {
   });
   room.planeRecords.clear(); room.meshRecords.clear();
   room.planeLabels = {}; room.meshLabels = {};
-  room.floorPoly = null; room.floorBounds = null;
+  room.floorPoly = null; room.floorBounds = null; room.floorPlanePolys = [];
   xrState.hudWallDist = 0; xrState.hudAnchoredToGeometry = false;
   xrState.hudWidth = 0; xrState.hudClear = false;
   layout.floorPoly = null; layout.wallSegments = [];
@@ -4175,7 +4183,39 @@ function findHoardTable(playerPos, centerSpot, desired) {
    used instead, so the center is always in the room. Without an
    outline, the floor bounds center; with no geometry at all, a spot
    ahead of the player (pose-only fallback). */
+function pointInFloorPlanes(x, z) {
+  if (!room.floorPlanePolys) return false;
+  for (var i = 0; i < room.floorPlanePolys.length; i++) {
+    if (pointInPoly(x, z, room.floorPlanePolys[i].poly)) return true;
+  }
+  return false;
+}
 function roomCenterPoint(pos, fwd, centerDist) {
+  // Prefer the actual detected floor plane(s) — the green fill in
+  // debug — over layout.floorPoly, which can be a global-mesh AABB
+  // rectangle or a stale outline and whose centroid can land outside
+  // the green. Among floor planes, prefer one containing the player
+  // (that is the player's floor), then the largest.
+  if (room.floorPlanePolys && room.floorPlanePolys.length) {
+    var chosen = null;
+    for (var i = 0; i < room.floorPlanePolys.length; i++) {
+      var fp = room.floorPlanePolys[i];
+      if (fp.area < 0.05) continue;
+      var contains = pointInPoly(pos.x, pos.z, fp.poly);
+      if (!chosen || (contains && !chosen.contains) ||
+          (contains === chosen.contains && fp.area > chosen.fp.area)) {
+        chosen = { fp: fp, contains: contains };
+      }
+    }
+    if (chosen) {
+      var fcen = polyCentroid(chosen.fp.poly);
+      if (pointInPoly(fcen.x, fcen.z, chosen.fp.poly)) {
+        return { x: fcen.x, z: fcen.z, source: "floor plane centroid" };
+      }
+      var fnear = interiorPointNear(fcen.x, fcen.z, chosen.fp.poly, 0.25);
+      return { x: fnear.x, z: fnear.z, source: "floor plane, pulled inside" };
+    }
+  }
   if (layout.floorPoly && layout.floorPoly.length >= 3) {
     var cen = polyCentroid(layout.floorPoly);
     if (pointInPoly(cen.x, cen.z, layout.floorPoly)) {
@@ -4364,6 +4404,18 @@ function maybeReplaceLayout() {
   if (!xrState.layoutPlaced || !xrState.playerPos) return;
   var invalid = false;
   if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) invalid = true;
+  // The stored center must still be in the room the geometry now
+  // describes. A center computed before the floor arrived (pose
+  // fallback), from a mesh-AABB outline, or from since-refined
+  // geometry can sit outside the green floor plane; that layout is
+  // invalid and re-placed from the stored player pose (never from
+  // the live head pose, so nothing follows the player's head).
+  if (room.floorPlanePolys && room.floorPlanePolys.length) {
+    if (!pointInFloorPlanes(layout.roomCenter.x, layout.roomCenter.z)) invalid = true;
+  } else if (layout.floorPoly &&
+      !pointInPoly(layout.roomCenter.x, layout.roomCenter.z, layout.floorPoly)) {
+    invalid = true;
+  }
   if (layout.hoard.y <= layout.floorY + 0.08 &&
       pointInObstacle(layout.hoard.x, layout.hoard.z, 0.30)) invalid = true;
   for (var pi2 = 0; pi2 < 2; pi2++) {
@@ -4601,6 +4653,7 @@ function processRoomMapping(frame) {
 function rebuildRoomModel() {
   room.planeLabels = {}; room.meshLabels = {};
   var floorRec = null, floorArea = 0, globalMesh = null;
+  room.floorPlanePolys = [];
   room.planeRecords.forEach(function (rec) {
     var key = rec.label || rec.kind || "other";
     room.planeLabels[key] = (room.planeLabels[key] || 0) + 1;
@@ -4609,6 +4662,9 @@ function rebuildRoomModel() {
       // rectangle spanning the closet notch)
       var recPoly = rec.pts.map(function (pt) { return { x: pt.x, z: pt.z }; });
       var area = Math.abs(polySignedArea(recPoly));
+      if (recPoly.length >= 3) {
+        room.floorPlanePolys.push({ poly: recPoly, area: area });
+      }
       if (area > floorArea) { floorArea = area; floorRec = rec; }
     }
   });
@@ -4646,6 +4702,11 @@ function rebuildRoomModel() {
       { x: ga.maxX - 0.15, z: ga.maxZ - 0.15 }, { x: ga.minX + 0.15, z: ga.maxZ - 0.15 }];
     room.floorY = clamp(ga.minY, -0.35, 0.35);
     xrState.floorFound = true;
+  } else {
+    // No qualifying floor plane and no global mesh: do not keep a
+    // stale outline from earlier geometry — placement and the debug
+    // center must not be computed from a floor that no longer exists.
+    room.floorPoly = null; room.floorBounds = null;
   }
   layout.floorPoly = room.floorPoly;
   if (room.floorBounds) {
@@ -5044,7 +5105,8 @@ window.__dragonRoomDebug = {
   gold: gold, units: units, pointInShield: pointInShield,
   toggleDebug: toggleDebug, debugLines: debugLines,
   computeRoomLayout: computeRoomLayout, roomCenterPoint: roomCenterPoint,
-  resolveHoardSpot: resolveHoardSpot, clampPointToRoom: clampPointToRoom,
+  resolveHoardSpot: resolveHoardSpot, pointInFloorPlanes: pointInFloorPlanes,
+  clampPointToRoom: clampPointToRoom,
   collideCircleWithRoom: collideCircleWithRoom, rayHitDistance: rayHitDistance,
   rebuildRoomModel: rebuildRoomModel,
   pointInPoly: pointInPoly, edgeInwardNormal: edgeInwardNormal,

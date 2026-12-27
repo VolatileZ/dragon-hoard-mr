@@ -37,7 +37,15 @@ in play.
 - `main` — reset to v0 content at 96da575 (plus this doc), then one
   change on top: hoard placed at 40% of center->player with debug
   visuals (cyan center, white center->player line, white sphere at
-  expected hoard). Michael testing; focus is main-from-v0 only,
+  expected hoard). Michael then reported the cyan center outside the
+  green floor fill: center had been computed from layout.floorPoly
+  (which can be a global-mesh AABB rectangle, a stale outline, or a
+  pre-floor pose fallback), not from the rendered floor plane(s).
+  Fixed: center from the floor plane containing the player (else
+  largest), stale outlines cleared, layout re-placed if refined
+  geometry leaves the stored center outside the green; lime outline
+  = placement floor outline, green fill = floor plane(s).
+  Michael testing; focus is main-from-v0 only,
   driven by his feedback. The da03f2f convergence build (world moved
   with head) and 61d0399 audited build are history, not deployed.
 - `option1-mesh-steering` — raw-mesh collision/placement/steering + FPS meter,
