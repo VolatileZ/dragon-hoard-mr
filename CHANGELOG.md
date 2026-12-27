@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.7 — 2026-12-26 11:24 PM ET (prepared, not yet pushed)
+## v1.7 — 2026-12-26 11:24 PM ET (603070a)
 
 - Portal dioramas: each portal semicircle is now a stereo window
   into a still forest (same diorama both portals, no tints).
