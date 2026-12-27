@@ -1,0 +1,140 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dragon Hoard — model gallery</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;
+    background:radial-gradient(120% 90% at 50% 30%, #fdf6e9 0%, #f3e2c2 55%, #e2c491 100%);
+    font-family:"Avenir Next","Segoe UI",system-ui,sans-serif;}
+  #label{position:fixed;left:28px;top:22px;color:#5a3d1e;z-index:5;pointer-events:none;}
+  #label h1{margin:0;font-size:34px;letter-spacing:.01em;}
+  #label p{margin:4px 0 0;font-size:17px;color:#8a6a42;font-weight:600;}
+  canvas{display:block;}
+</style></head><body>
+<div id="label"><h1 id="title"></h1><p id="sub"></p></div>
+<script src="../../../../../tools/anim-gallery/three.js"></script>
+<script src="models.js"></script>
+<script>
+"use strict";
+var q = new URLSearchParams(location.search);
+var sceneName = q.get("scene") || "lineup";
+var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true,
+  preserveDrawingBuffer: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+var scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xf0dcb4, 2.5, 7);
+var camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.01, 50);
+scene.add(new THREE.HemisphereLight(0xfff6e0, 0x9a7a52, 1.05));
+var key = new THREE.DirectionalLight(0xffffff, 2.4);
+key.position.set(1.6, 2.6, 2.2); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -1.2; key.shadow.camera.right = 1.2;
+key.shadow.camera.top = 1.2; key.shadow.camera.bottom = -1.2;
+key.shadow.bias = -0.0004; key.shadow.radius = 4;
+scene.add(key);
+var rim = new THREE.DirectionalLight(0xbfe0ff, 0.9);
+rim.position.set(-2, 1.4, -2); scene.add(rim);
+var fill = new THREE.DirectionalLight(0xffe2b8, 0.55);
+fill.position.set(-1.6, 0.8, 2); scene.add(fill);
+
+/* ground disc + soft shadow catcher (gallery only; game has no unit shadows) */
+var ground = new THREE.Mesh(new THREE.CircleGeometry(12, 48),
+  new THREE.MeshStandardMaterial({ color: 0xe9d5ab, roughness: 1 }));
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+
+/* environment reflections (gallery; game will bake an equivalent) */
+(function () {
+  var env = new THREE.Scene();
+  env.background = new THREE.Color(0x8a6a42);
+  function panel(color, intensity, x, y, z, w, h) {
+    var m = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ color: color }));
+    m.material.color.multiplyScalar(intensity);
+    m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m);
+  }
+  panel(0xffffff, 26, 2, 4, 2, 5, 3);
+  panel(0xffe2b8, 13, -4, 2, 1, 4, 3);
+  panel(0xbfe0ff, 11, 0, 3, -4, 5, 3);
+  panel(0xffc93c, 4, -2, -3, 2, 5, 2);
+  var pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(env, 0.04).texture;
+  scene.environmentIntensity = 0.32;
+})();
+var world = new THREE.Group(); scene.add(world);
+var stats = [];
+function addUnit(type, pose, x, z, ry, scale) {
+  var u = DHModels.build(type);
+  (DHModels.poses[pose] || DHModels.poses.idle)(u);
+  if (pose === "carry") {
+    var c1 = DHModels.coin(1);
+    if (type === "dwarf") {
+      c1.position.set(-0.035, u.height * 0.78, -u.height * 0.34);
+      var c2 = DHModels.coin(1);
+      c2.position.set(0.035, u.height * 0.94, -u.height * 0.34);
+      u.group.add(c2);
+    } else if (type === "wizard") {
+      c1.position.set(-0.126, u.height * 0.98, u.height * 0.1);
+    } else {
+      c1.position.set(0, u.height * 1.24, u.height * 0.02);
+    }
+    u.group.add(c1);
+  }
+  u.group.position.x = x; u.group.position.z = z || 0;
+  u.group.rotation.y = ry || 0;
+  var s = scale || 1; u.group.scale.setScalar(s);
+  world.add(u.group);
+  stats.push(type + " " + u.triCount + " tris");
+  return u;
+}
+function setLabel(t, s) {
+  document.getElementById("title").textContent = t;
+  document.getElementById("sub").textContent = s || "";
+}
+function frame(cx, cy, dist, angle, height) {
+  var a = angle == null ? 0.42 : angle;
+  camera.position.set(cx + Math.sin(a) * dist, cy + (height == null ? dist * 0.34 : height),
+    Math.cos(a) * dist);
+  camera.lookAt(cx, cy, 0);
+}
+
+var NAMES = { cutpurse: "Cutpurse", knight: "Knight", brute: "Knight Brute",
+  wizard: "Wizard", dwarf: "Dwarf" };
+if (sceneName === "lineup") {
+  setLabel("Dragon Hoard — new raiders", "models pass · relative scale · cutpurse · dwarf · wizard · knight · brute");
+  var order = ["cutpurse", "dwarf", "wizard", "knight", "brute"];
+  var poses = { cutpurse: "sneak", dwarf: "idle", wizard: "idle", knight: "block", brute: "idle" };
+  var xs = [-0.58, -0.3, 0, 0.33, 0.66];
+  order.forEach(function (t, i) { addUnit(t, poses[t], xs[i], 0, parseFloat(q.get("ry") || "0.12"), 2.6); });
+  frame(0.04, 0.33, 1.78, 0.2, 0.3);
+} else if (sceneName === "hero") {
+  var type = q.get("type") || "knight", pose = q.get("pose") || "idle";
+  setLabel(NAMES[type], pose + " pose · models pass");
+  addUnit(type, pose, 0, 0, parseFloat(q.get("ry") || "0.35"), 3.2);
+  frame(0, 0.36, 1.1, parseFloat(q.get("angle") || "0.42"), 0.3);
+} else if (sceneName === "poses") {
+  var t2 = q.get("type") || "cutpurse";
+  var poseList = (q.get("poses") || "idle,run,carry,sneak").split(",");
+  setLabel(NAMES[t2], poseList.join(" · "));
+  poseList.forEach(function (p, i) {
+    addUnit(t2, p, (i - (poseList.length - 1) / 2) * 0.4, 0, 0.22, 2.7);
+  });
+  frame(0, 0.33, 1.62, 0.16, 0.3);
+} else if (sceneName === "scale") {
+  setLabel("Scale check", "10 cm grid · heights as in game");
+  var order2 = ["cutpurse", "dwarf", "wizard", "knight", "brute"];
+  order2.forEach(function (t, i) { addUnit(t, "idle", (i - 2) * 0.34, 0, 0, 2.2); });
+  var grid = new THREE.GridHelper(1.8, 18, 0xb08d57, 0xd8bd8a);
+  grid.position.y = 0.002; scene.add(grid);
+  frame(0, 0.26, 1.7, 0.05, 0.3);
+}
+window.__stats = stats;
+renderer.render(scene, camera);
+window.__ready = true;
+</script></body></html>

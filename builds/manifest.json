@@ -17,6 +17,12 @@
       "date": "2026-12-27",
       "basedOn": "v3.0",
       "note": "main milestone snapshot"
+    },
+    {
+      "branch": "animations",
+      "date": "2026-12-27",
+      "basedOn": "v3.5",
+      "note": "new models + animation (v3.5-anim.1), portals off, ?stress=1"
     }
   ]
 }
