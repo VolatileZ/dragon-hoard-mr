@@ -63,6 +63,10 @@ push/deploy a new version.
 - Offline tests (syntax, extracted-logic, static checks) are reported
   as exactly that — never as headset verification. Visual/feel changes
   need Michael's headset verdict.
+- `tests/debug-menu.test.js` (node, no deps) guards the debug menu
+  layout/hit mapping, toggle defaults and wiring invariants. Run it
+  after touching debug UI, toggles, or the diorama render path; add
+  a check when a new toggle or invariant lands.
 - After pushing, verify the live GitHub Pages file hash matches the
   approved local build before reporting it live; send a cache-busted
   test link (`?v=<short-sha>`).

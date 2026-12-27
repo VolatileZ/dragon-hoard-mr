@@ -28,3 +28,100 @@ Current game state: GAME_DESIGN.md. History: CHANGELOG.md.
 - Enemy win celebrations (raiders celebrate when the hoard is empty).
 - Ability to push coins with primary fire (flame nudges loose gold).
 - Other weapons (beyond flame spurt + charged fireball).
+
+## Frame metrics — implementation plan (for Michael's review, 2026-12-27)
+
+Status: placeholder window shipped in v2.1 (Debug > Frame metrics;
+ten colored lines, measures nothing). This plan is the side-quest
+Michael asked for before any real implementation, because it touches
+the frame loop. Nothing here is built until he approves it.
+
+### What to measure, and why these stages
+
+CPU stages (performance.now() around existing blocks in animate();
+no logic moves, only timestamps):
+
+1. **Frame total + headroom** — wall time between animate() calls
+   vs the 11.1ms budget at 90Hz (13.9ms at 72Hz). The only number
+   that says whether we held refresh rate; everything else explains it.
+2. **Room mapping** — processRoomMapping(): plane/mesh record
+   upkeep. Usually near zero; spikes when geometry changes, and
+   rebuildRoomModel() inside it can spike hard. Worth isolating so
+   a geometry spike is never mistaken for a gameplay cost.
+3. **Sim ticks** — the fixed-step loop (count + total ms). Scales
+   with active raiders; the number to watch in late waves.
+4. **Pose + instancing** — poseUnit/poseGold/beams/particles/
+   bubbles + instanceMatrix uploads. Pure per-frame CPU that grows
+   with unit count and particle load.
+5. **Portal dioramas (CPU submit)** — syncPortalAttrs + the up-to-4
+   render-target renders' CPU side. Pairs with the v2.1 diorama
+   toggle: toggle off, this line and the GPU line should collapse.
+6. **Main render submit** — renderer.render(scene, camera) CPU
+   time. Submit only; the GPU may still be busy after it returns.
+7. **HUD + debug UI** — canvas redraws (world HUD, log, menu).
+   Guards against the tooling itself becoming the cost; log/menu
+   redraws are already change-only, this proves it.
+8. **Audio** — synth scheduling, expected ~0; included so "free"
+   is measured, not assumed.
+9. **Unaccounted** — frame total minus the stages above. If this
+   grows, a stage is missing; keeps the table honest.
+
+GPU stages (EXT_disjoint_timer_query_webgl2, if Quest Browser
+exposes it; results arrive a few frames late, shown as such):
+
+10. **GPU dioramas** — timer queries around the render-target
+    passes, summed. The real diorama cost (768² × up to 4 + MSAA
+    resolve), which CPU submit time understates.
+11. **GPU main** — query around the main render. Passthrough
+    compositing happens outside our queries and stays unmeasured;
+    the line must say so.
+
+Cheap counters alongside (renderer.info, already maintained):
+draw calls, triangles, programs. Catches "cost went up because
+draw calls doubled" without any timing.
+
+### How to time without distorting
+
+- Timestamps only; no allocations in the loop (preallocated
+  Float64Array ring buffers, ~120 frames = ~1.3s at 90Hz).
+- Show EMA (fast reaction) and window max/p95 (spikes are what
+  drop frames; an average alone hides them).
+- Redraw the metrics plate at 4Hz, not per frame; its own redraw
+  cost lands in the HUD/debug line.
+- Timer queries: small pool, never block waiting for a result,
+  drop results flagged disjoint. If the extension is absent, GPU
+  lines read "n/a" — no fallback fakery.
+- Measuring only while the toggle is on; off = zero timestamps,
+  so the tool never taxes the game it measures. (One branch per
+  stage when off.)
+- Known distortion: performance.now() resolution/coarsening, and
+  CPU submit ≠ GPU completion. The plate labels CPU vs GPU so the
+  two are never added together as if they were one timeline.
+
+### Colors (proposed thresholds, 90Hz budget = 11.1ms)
+
+Per-stage CPU lines (each stage should be a small slice):
+green < 0.5ms · orange 0.5–2ms · red > 2ms.
+Exceptions, because their honest scale differs:
+- Frame total: green < 9ms · orange 9–11.1ms · red > 11.1ms
+  (missed 90Hz; at 72Hz the red line moves to 13.9ms).
+- GPU dioramas (sum): green < 1.5ms · orange 1.5–3ms · red > 3ms.
+- GPU main: green < 5ms · orange 5–8ms · red > 8ms.
+- Unaccounted: green < 1ms · orange 1–3ms · red > 3ms
+  (red means "our stage list is lying", not "game is slow").
+Color follows the EMA; a separate marker (e.g. ▲) when the window
+max crosses into red, so spikes show without the line strobing.
+
+### Risks / open questions for Michael
+
+- Touches animate() in ~10 places. Mitigation: one small
+  mark(stage) helper, timestamps behind the toggle, tests assert
+  stage order/coverage; no behavior change when off.
+- Does Quest Browser expose EXT_disjoint_timer_query_webgl2 in
+  immersive-ar? Unknown until probed on headset; plan degrades to
+  CPU-only + counters if not.
+- 90Hz vs 72Hz: read the session refresh rate if exposed, else
+  assume 90 and label it.
+- Where do layout rebuilds / wave spawns (rare spikes) belong:
+  room-mapping line with a spike marker, or their own line?
+  Kit's lean: same line, spike marker shows it.

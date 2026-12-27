@@ -1,0 +1,160 @@
+/* Offline regression tests for the debug tooling (v2.1).
+   Run: node tests/debug-menu.test.js
+   No dependencies. These are static + extracted-logic tests: they
+   prove the menu layout/hit mapping and guard the invariants that
+   are easy to regress silently. They do NOT prove headset behavior
+   (B/Y mapping, plate placement, FPS) — that needs Michael's Quest. */
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const assert = require("assert");
+
+const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+let passed = 0;
+/* vm-realm objects fail deepStrictEqual on prototypes; compare as JSON */
+function eqJson(actual, expected, msg) {
+  assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), msg);
+}
+function check(name, fn) {
+  fn();
+  passed++;
+  console.log("ok - " + name);
+}
+
+/* ---- syntax: every inline script compiles ---- */
+check("inline scripts compile", () => {
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/gi)]
+    .map((m) => m[1]).filter((s) => s.trim().length);
+  assert(scripts.length >= 1, "no inline script found");
+  for (const s of scripts) new vm.Script(s);
+});
+
+/* ---- extracted logic: menu layout + hit mapping ---- */
+const layoutBlock = html.split("/* DEBUG_MENU_LAYOUT_START")[1]
+  .replace(/^[\s\S]*?\*\//, "")   // drop the rest of the marker comment
+  .split("/* DEBUG_MENU_LAYOUT_END */")[0];
+const ctx = {};
+vm.createContext(ctx);
+vm.runInContext(layoutBlock, ctx);
+
+check("menu has Game section then Debug section, in order", () => {
+  const items = ctx.DEBUG_MENU_ITEMS.map(
+    (i) => i.type === "section" ? "[" + i.label + "]" : i.key);
+  eqJson(items, [
+    "[Game]", "dioramas",
+    "[Debug]", "log", "gameObjects", "whiteMesh", "roomGeometry",
+    "frameMetrics",
+  ]);
+});
+
+check("menu height matches its items", () => {
+  const expected = ctx.DEBUG_MENU_PAD * 2 +
+    2 * ctx.DEBUG_MENU_SECTION_H + 6 * ctx.DEBUG_MENU_ROW_H;
+  assert.strictEqual(ctx.DEBUG_MENU_H, expected);
+});
+
+check("debugMenuItemAt maps each row center to that row", () => {
+  let y = ctx.DEBUG_MENU_PAD;
+  for (const item of ctx.DEBUG_MENU_ITEMS) {
+    const h = item.type === "section" ? ctx.DEBUG_MENU_SECTION_H
+                                      : ctx.DEBUG_MENU_ROW_H;
+    const hit = ctx.debugMenuItemAt((y + h / 2) / ctx.DEBUG_MENU_H);
+    assert.strictEqual(hit, item, "center of " + (item.key || item.label));
+    y += h;
+  }
+  assert.strictEqual(ctx.debugMenuItemAt(0), null, "top padding");
+  assert.strictEqual(ctx.debugMenuItemAt(1), null, "bottom padding");
+  assert.strictEqual(ctx.debugMenuItemAt(-0.5), null, "above menu");
+  assert.strictEqual(ctx.debugMenuItemAt(1.5), null, "below menu");
+});
+
+/* ---- toggle defaults ---- */
+check("dbgOpt defaults: dioramas + room geometry on, rest off", () => {
+  const m = html.match(/var dbgOpt = (\{[\s\S]*?\n\});/);
+  assert(m, "dbgOpt literal not found");
+  const dbgOpt = vm.runInNewContext("(" + m[1] + ")");
+  eqJson(dbgOpt, {
+    dioramas: true, log: false, gameObjects: false,
+    whiteMesh: false, roomGeometry: true, frameMetrics: false,
+  });
+  // every menu toggle has a default, and vice versa
+  eqJson(
+    Object.keys(dbgOpt).sort(),
+    ctx.DEBUG_TOGGLES.map((t) => t.key).sort());
+});
+
+/* ---- static guards on the risky wiring ---- */
+check("squeeze no longer toggles debug; B/Y (buttons[5]) does", () => {
+  assert(!html.includes('addEventListener("squeezestart"'),
+    "squeezestart listener is back");
+  assert(html.includes("gp.buttons[5]"), "top-button poll missing");
+  assert(html.includes("pollDebugTopButton();"),
+    "top-button poll not called from the frame loop");
+});
+
+check("diorama toggle: flat disc swap + render passes skipped", () => {
+  assert(html.includes("portal.discFlatMat = portal.disc.material"),
+    "flat black disc material not retained");
+  assert(html.includes("dbgOpt.dioramas ? portal.discMat"),
+    "disc material swap missing");
+  const fn = html.split("function renderPortalDioramas() {")[1]
+    .split("\n}\n")[0];
+  const syncAt = fn.indexOf("syncPortalAttrs();");
+  const offAt = fn.indexOf("if (!dbgOpt.dioramas)");
+  const renderAt = fn.indexOf("renderer.render(dioramaScene");
+  assert(syncAt >= 0 && offAt > syncAt,
+    "crossing-clip attrs must sync even when dioramas are off");
+  assert(renderAt > offAt,
+    "diorama render must be behind the toggle-off early return");
+  assert(fn.includes("drawPortalCounter(portals[0], pileCounts[0])"),
+    "gold counters must keep updating when dioramas are off");
+});
+
+check("overlay groups split by toggle", () => {
+  for (const g of ["debugStaticGroup", "debugGameGroup", "debugPlaneGroup",
+                   "debugObjectMeshGroup", "debugWhiteMeshGroup"]) {
+    assert(html.includes("var " + g + " = new THREE.Group()"), g + " missing");
+  }
+  assert(!html.includes("debugMeshGroup"),
+    "old combined mesh group is back (white/object would toggle together)");
+  assert(html.includes('label === "global mesh" ? debugWhiteMeshGroup'),
+    "white mesh overlay not routed to its own group");
+  assert(html.includes("debugWhiteMeshGroup.visible = dbgOpt.whiteMesh"));
+  assert(html.includes("debugGameGroup.visible = dbgOpt.gameObjects"));
+  assert(html.includes("debugPlaneGroup.visible = dbgOpt.roomGeometry"));
+  // portal/hoard/center/player markers live in the game group
+  assert(html.includes("debugGameGroup.add(debugTube(layout.portals[pi].x"),
+    "portal beacon not in game-object group");
+  assert(html.includes("debugGameGroup.add(debugTube(rc.x"),
+    "center->player line not in game-object group");
+  assert(html.includes("debugStaticGroup.add(debugBoxOverlay"),
+    "collider boxes should stay room geometry");
+});
+
+check("log + menu + metrics visibility follow debug mode and toggles", () => {
+  assert(html.includes('id="debugMenu"') && html.includes('id="frameMetrics"'));
+  assert(html.includes("debugPanelMesh.visible = inXR && debugOn && dbgOpt.log"));
+  assert(html.includes("debugMenuMesh.visible = inXR && debugOn"));
+  assert(html.includes(
+    "frameMetricsMesh.visible = inXR && debugOn && dbgOpt.frameMetrics"));
+  assert(html.includes("if (!dbgOpt.log) return;"),
+    "log redraw must be skipped while the log toggle is off");
+});
+
+check("frame metrics is a 10-line, 3-color placeholder (no measuring)", () => {
+  const m = html.match(/var FRAME_METRIC_PLACEHOLDERS = (\[[\s\S]*?\n\]);/);
+  assert(m, "placeholder table not found");
+  const rows = vm.runInNewContext(m[1]);
+  assert.strictEqual(rows.length, 10);
+  eqJson(
+    [...new Set(rows.map((r) => r[1]))].sort(),
+    ["fmGreen", "fmOrange", "fmRed"]);
+  assert(html.includes("placeholder — not measuring"));
+});
+
+check("build label is a v<major>.<minor> version", () => {
+  assert(/var BUILD_VERSION = "v\d+\.\d+";/.test(html));
+});
+
+console.log("\n" + passed + " checks passed");

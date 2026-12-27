@@ -1,7 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.0 live on main, pushed as 29a8c2d —
-the v1.14 milestone build, relabeled; no gameplay change). This file describes the game as it
+Last updated: 2026-12-27 (v2.1: debug tooling — B/Y toggle, toggle
+menu, diorama on/off, frame-metrics placeholder). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -172,12 +172,34 @@ coordinates normally don't overlap the active room).
 - HUD (wave, gold, breath) on the wall in front of the player in MR.
 - End-of-game summary mid-room facing the player in MR (same content
   as the 2D end card), pull trigger to play again.
-- Room debug (button or squeeze): transparent labeled geometry
+- Room debug (upper-left button, D key, or the top face button —
+  B on the right controller, Y on the left; squeeze was removed in
+  v2.1, too easy to hit by accident): transparent labeled geometry
   overlays (green = floor planes, lime = placement outline, orange =
   walls, cyan = room center, white sphere = expected hoard, white
-  line = center→player, through-wall beacons for portals/hoard) plus
-  a diagnostics panel. Geometry capture dumps JSON for offline repro.
-  Log output only when debug is on; starting UI stays unobstructed.
+  line = center→player, through-wall beacons for portals/hoard).
+  Geometry capture dumps JSON for offline repro. Starting UI stays
+  unobstructed.
+- Debug toggle menu (v2.1, right side under the FPS counter, only
+  visible in debug mode; DOM in 2D, head-locked canvas twin in MR,
+  point at a row + trigger): two sections.
+  - **Game** — features toggled to measure their FPS cost; the
+    effect persists after exiting debug mode. Currently only
+    *Portal dioramas* (default on): off swaps each portal disc to
+    flat black (v1 look) and skips all diorama render-target
+    passes. Rendering only — game logic, spawning, recycling and
+    crossing are untouched, and the crossing-clip attributes still
+    sync (the main scene reads them). Gold counters still update.
+  - **Debug** — what debug mode displays, hidden with it:
+    *Log panel* (diagnostics panel, default off), *Game objects*
+    (portal/hoard/room-center/center→player/player markers,
+    default off), *White mesh* (global-mesh overlay, default off),
+    *Room geometry* (floor/walls/doors/objects overlays, default
+    on), *Frame metrics* (default off; placeholder window with ten
+    green/orange/red lines, not measuring anything yet — it sits
+    under the log panel when the log is shown, in its spot when
+    not; real implementation is a plan in IDEAS_TODO.md).
+  Entering debug therefore shows room geometry + menu only.
 
 ## Delivery
 
@@ -194,9 +216,9 @@ coordinates normally don't overlap the active room).
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback. Currently v2.0, the stable milestone reference
-  point; new changes are v2.1, v2.2, … (a major bump resets the
-  minor version to 0 — see DEVELOPMENT.md).
+  headset feedback. Currently v2.1 (v2.0 = the stable milestone
+  reference point, 29a8c2d; a major bump resets the minor version
+  to 0 — see DEVELOPMENT.md).
 - `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,
   the pre-relabel snapshot of what is now v2.0 on main)
   — milestone rollback points. Branches,

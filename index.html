@@ -93,6 +93,39 @@
     background:rgba(6,20,28,.88); border:1px solid rgba(94,220,255,.5); border-radius:10px;
     padding:10px 13px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px;
     line-height:1.5; color:#d8f4ff; white-space:pre-wrap; pointer-events:none; }
+  /* debug toggle menu: right side, under the FPS counter; debug mode only.
+     In XR a head-locked canvas twin sits under the FPS plate. */
+  #debugMenu { position:fixed; z-index:60; right:12px; display:none;
+    top:calc(max(env(safe-area-inset-top,0px),10px) + 46px);
+    width:min(248px,calc(100vw - 24px));
+    background:rgba(6,20,28,.90); border:1px solid rgba(94,220,255,.5);
+    border-radius:10px; padding:8px 10px 10px; color:#d8f4ff; }
+  #debugMenu .dbgSection { font-size:11px; font-weight:700; letter-spacing:.14em;
+    text-transform:uppercase; color:#8fd8f2; margin:8px 2px 4px; }
+  #debugMenu .dbgSection:first-child { margin-top:2px; }
+  #debugMenu button.dbgRow { display:flex; align-items:center; justify-content:space-between;
+    width:100%; min-height:36px; padding:6px 8px; margin:2px 0; font-size:13px;
+    font-weight:600; text-align:left; color:#e8faff;
+    background:rgba(94,220,255,.08); border:1px solid rgba(94,220,255,.25);
+    border-radius:8px; }
+  #debugMenu button.dbgRow .dbgState { font-size:11px; font-weight:800;
+    letter-spacing:.08em; padding:2px 8px; border-radius:999px;
+    background:rgba(255,255,255,.14); color:#b8c8d0; }
+  #debugMenu button.dbgRow[aria-pressed="true"] .dbgState {
+    background:rgba(46,255,122,.25); color:#9dffc4; }
+  /* frame-metrics placeholder window: under the log panel when it is
+     shown, in the log panel's spot when it is not (JS sets top). */
+  #frameMetrics { position:fixed; z-index:59; left:12px; display:none;
+    top:calc(max(env(safe-area-inset-top,0px),10px) + 92px);
+    width:min(430px,calc(100vw - 24px));
+    background:rgba(6,20,28,.88); border:1px solid rgba(94,220,255,.5);
+    border-radius:10px; padding:10px 13px;
+    font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px;
+    line-height:1.55; color:#d8f4ff; pointer-events:none; }
+  #frameMetrics .fmTitle { font-weight:700; color:#8fd8f2; }
+  #frameMetrics .fmGreen { color:#3dff7a; }
+  #frameMetrics .fmOrange { color:#ffa02e; }
+  #frameMetrics .fmRed { color:#ff5040; }
   @media (max-width:640px) {
     #stats { font-size:13px; } #breathWrap { width:104px; }
     #hint { display:none; }
@@ -107,6 +140,8 @@
 <canvas id="gl"></canvas>
 <button id="debugBtn" aria-pressed="false" title="Toggle room-geometry debug overlays (D)">Room debug: off</button>
 <div id="debugPanel" aria-live="polite"></div>
+<div id="debugMenu" aria-label="Debug toggles"></div>
+<div id="frameMetrics" aria-label="Frame metrics (placeholder)"></div>
 <div class="plate" id="buildInfo">v1.6</div>
 <div class="plate" id="fpsCounter">— fps</div>
 
@@ -146,7 +181,7 @@
     “Enter Mixed Reality” for passthrough in your real room. It asks permission to read your room
     geometry (floor, walls, furniture — non-rectangular rooms included), places the hoard between you and the room center, sets the portal domes inside its walls and mounts the status display on the wall in front of you. The
     “Room debug” button (upper left) toggles transparent overlays of that geometry — in the
-    headset, point a controller at its in-world twin and pull the trigger, or squeeze.
+    headset, point a controller at its in-world twin and pull the trigger, or press B/Y.
     The preview simulates a living room for testing on phone/desktop.</div>
 </div>
 
@@ -206,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.0";
-var BUILD_TIMESTAMP = "2026-12-27 12:44 AM ET";
+var BUILD_VERSION = "v2.1";
+var BUILD_TIMESTAMP = "2026-12-27 1:02 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1030,10 +1065,39 @@ function collideCircleWithRoom(obj, radius, yBottom, yTop, bounce) {
 
 /* ---- debug overlays ---- */
 var debugOn = false;
+/* Debug-menu toggles (v2.1). Two sections in the menu:
+   - Game: features that affect the game itself, toggled to measure
+     their FPS cost. Their effect persists when debug mode is exited
+     (that is the point: compare FPS with the debug UI gone).
+   - Debug: what debug mode itself displays. Hidden with debug mode.
+   Defaults: dioramas on (the real game), room geometry on, the rest
+   off — entering debug shows geometry only, no log/markers/white mesh. */
+var dbgOpt = {
+  dioramas: true,        // Game: portal diorama rendering
+  log: false,            // Debug: diagnostics ("log") panel
+  gameObjects: false,    // Debug: portal/hoard/center/player markers
+  whiteMesh: false,      // Debug: global ("white") mesh overlay
+  roomGeometry: true,    // Debug: floor/walls/doors/objects overlays
+  frameMetrics: false    // Debug: frame-metrics placeholder window
+};
+/* Overlay groups, split so each Debug toggle is a visibility flag:
+   static+plane+object-mesh = room geometry; white mesh alone;
+   game markers alone. New overlays inherit the right visibility
+   by being added to the right group. */
 var debugGroup = new THREE.Group(); debugGroup.visible = false; scene.add(debugGroup);
 var debugStaticGroup = new THREE.Group(); debugGroup.add(debugStaticGroup);
+var debugGameGroup = new THREE.Group(); debugGroup.add(debugGameGroup);
 var debugPlaneGroup = new THREE.Group(); debugGroup.add(debugPlaneGroup);
-var debugMeshGroup = new THREE.Group(); debugGroup.add(debugMeshGroup);
+var debugObjectMeshGroup = new THREE.Group(); debugGroup.add(debugObjectMeshGroup);
+var debugWhiteMeshGroup = new THREE.Group(); debugGroup.add(debugWhiteMeshGroup);
+function applyDebugGroupVisibility() {
+  debugStaticGroup.visible = dbgOpt.roomGeometry;
+  debugPlaneGroup.visible = dbgOpt.roomGeometry;
+  debugObjectMeshGroup.visible = dbgOpt.roomGeometry;
+  debugWhiteMeshGroup.visible = dbgOpt.whiteMesh;
+  debugGameGroup.visible = dbgOpt.gameObjects;
+}
+applyDebugGroupVisibility();
 function labelColor(label, orientation) {
   var l = (label || "").toLowerCase();
   if (l === "floor") return 0x2eff7a;
@@ -1192,7 +1256,8 @@ function debugTube(ax, ay, az, bx, by, bz, r, color) {
 }
 /* bounds / floor outline / walls / furniture colliders / layout markers */
 function rebuildDebugStatic() {
-  disposeDebugChildren(debugStaticGroup);
+  disposeDebugChildren(debugStaticGroup);   // room-geometry markers
+  disposeDebugChildren(debugGameGroup);     // portal/hoard/center/player markers
   var fy = layout.floorY;
   if (room.source === "preview") {
     var b0 = layout.bounds;
@@ -1250,49 +1315,50 @@ function rebuildDebugStatic() {
   for (var oi = 0; oi < layout.obstacles.length; oi++) {
     debugStaticGroup.add(debugBoxOverlay(layout.obstacles[oi]));
   }
-  debugStaticGroup.add(debugRing(layout.hoard.x, layout.hoard.z, 0.216, 0xffd34d,
+  /* ---- game-object markers (Debug > Game objects toggle) ---- */
+  debugGameGroup.add(debugRing(layout.hoard.x, layout.hoard.z, 0.216, 0xffd34d,
     layout.hoard.y + 0.03));
-  debugStaticGroup.add(debugLine([
+  debugGameGroup.add(debugLine([
     new THREE.Vector3(layout.hoard.x, fy, layout.hoard.z),
     new THREE.Vector3(layout.hoard.x, layout.hoard.y + 1.1, layout.hoard.z)], 0xffd34d, 0.9, false));
   // Hoard placement diagnostics, drawn from the stored placement
   // snapshot: cyan = room center used, white tube = center->player
-  // line, white sphere = expected hoard (40% center->player). The
+  // line, white sphere = expected hoard (30% center->player). The
   // gold pile (yellow ring above) should sit at the white sphere,
   // unless it was nudged onto a table / out of furniture.
   if (layout.roomCenter && layout.hoardExpected && layout.hoardPlayer) {
     var rc = layout.roomCenter, he = layout.hoardExpected, hp = layout.hoardPlayer;
-    debugStaticGroup.add(debugTube(rc.x, fy + 0.05, rc.z,
+    debugGameGroup.add(debugTube(rc.x, fy + 0.05, rc.z,
       hp.x, fy + 0.05, hp.z, 0.012, 0xffffff));
-    debugStaticGroup.add(debugRing(rc.x, rc.z, 0.18, 0x2ed3ff, fy + 0.04));
-    debugStaticGroup.add(debugSphere(rc.x, fy + 0.07, rc.z, 0.055, 0x2ed3ff));
-    debugStaticGroup.add(debugLine([
+    debugGameGroup.add(debugRing(rc.x, rc.z, 0.18, 0x2ed3ff, fy + 0.04));
+    debugGameGroup.add(debugSphere(rc.x, fy + 0.07, rc.z, 0.055, 0x2ed3ff));
+    debugGameGroup.add(debugLine([
       new THREE.Vector3(rc.x, fy, rc.z),
       new THREE.Vector3(rc.x, fy + 1.1, rc.z)], 0x2ed3ff, 0.9, false));
-    debugStaticGroup.add(debugSphere(he.x, layout.hoard.y + 0.14, he.z,
+    debugGameGroup.add(debugSphere(he.x, layout.hoard.y + 0.14, he.z,
       0.09, 0xffffff));
-    debugStaticGroup.add(debugRing(hp.x, hp.z, 0.16, 0xffffff, fy + 0.04));
+    debugGameGroup.add(debugRing(hp.x, hp.z, 0.16, 0xffffff, fy + 0.04));
   }
   // Actual gold pile beacon (yellow, through walls): compare with
   // the white expected-hoard sphere — if they differ, the pile was
   // moved by table/blocked logic, or placed in another room.
-  debugStaticGroup.add(debugTube(layout.hoard.x, fy, layout.hoard.z,
+  debugGameGroup.add(debugTube(layout.hoard.x, fy, layout.hoard.z,
     layout.hoard.x, layout.hoard.y + 1.3, layout.hoard.z, 0.014, 0xffd34d));
-  debugStaticGroup.add(debugSphere(layout.hoard.x, layout.hoard.y + 0.30,
+  debugGameGroup.add(debugSphere(layout.hoard.x, layout.hoard.y + 0.30,
     layout.hoard.z, 0.07, 0xffd34d));
   var portalCols = [0x37c8e8, 0xb46ae8];
   for (var pi = 0; pi < 2; pi++) {
-    debugStaticGroup.add(debugRing(layout.portals[pi].x, layout.portals[pi].z,
+    debugGameGroup.add(debugRing(layout.portals[pi].x, layout.portals[pi].z,
       CFG.portalRadius, portalCols[pi], fy + 0.03, layout.portalDirs[pi]));
     // Through-wall portal beacon: tall colored tube + sphere at dome
     // height, visible even if the portal ended up in another room.
-    debugStaticGroup.add(debugTube(layout.portals[pi].x, fy, layout.portals[pi].z,
+    debugGameGroup.add(debugTube(layout.portals[pi].x, fy, layout.portals[pi].z,
       layout.portals[pi].x, fy + 1.7, layout.portals[pi].z, 0.016, portalCols[pi]));
-    debugStaticGroup.add(debugSphere(layout.portals[pi].x, fy + 0.33,
+    debugGameGroup.add(debugSphere(layout.portals[pi].x, fy + 0.33,
       layout.portals[pi].z, 0.10, portalCols[pi]));
   }
   if (typeof xrState !== "undefined" && xrState.playerPos) {
-    debugStaticGroup.add(debugRing(xrState.playerPos.x, xrState.playerPos.z,
+    debugGameGroup.add(debugRing(xrState.playerPos.x, xrState.playerPos.z,
       0.28, 0xffffff, fy + 0.03));
   }
 }
@@ -1349,7 +1415,7 @@ function debugLines() {
       (pointInFloorPlanes(layout.roomCenter.x, layout.roomCenter.z)
         ? "yes" : "NO") +
       "  floor planes: " + (room.floorPlanePolys ? room.floorPlanePolys.length : 0));
-    lines.push("expected hoard (40% center->player): " +
+    lines.push("expected hoard (30% center->player): " +
       fmtM(layout.hoardExpected.x) + ", " + fmtM(layout.hoardExpected.z) +
       "  actual offset: " + fmtM(hoardOffset) + "m");
   }
@@ -1377,13 +1443,18 @@ function debugLines() {
       "m wide, whole panel " + (xrState.hudClear ? "clear" : "NOT clear"));
   }
   if (room.note) lines.push(room.note);
+  lines.push("toggles: dioramas " + (dbgOpt.dioramas ? "ON" : "off") +
+    " · objects " + (dbgOpt.gameObjects ? "ON" : "off") +
+    " · white mesh " + (dbgOpt.whiteMesh ? "ON" : "off"));
+  lines.push("         geometry " + (dbgOpt.roomGeometry ? "ON" : "off") +
+    " · metrics " + (dbgOpt.frameMetrics ? "ON" : "off"));
   lines.push("legend: green fill=floor plane, lime=placement outline");
   lines.push("orange=wall cyan=center/table");
   lines.push("white sphere=expected hoard, white line=center->player");
   lines.push("magenta=couch/chair yellow=door/window");
-  lines.push("blue=room mesh red/yellow=collider box");
+  lines.push("blue=white(global) mesh red/yellow=collider box");
   if (typeof G !== "undefined" && G.inXR) {
-    lines.push("toggle: point at button + trigger, or squeeze");
+    lines.push("toggle: point at button + trigger, or B/Y");
   }
   return lines;
 }
@@ -1408,6 +1479,225 @@ var debugPanelMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.50),
     depthTest: false, depthWrite: false }));
 debugPanelMesh.renderOrder = 40; debugPanelMesh.visible = false; debugPanelMesh.frustumCulled = false;
 scene.add(debugPanelMesh);
+
+/* ---- debug toggle menu (right, under FPS; debug mode only) ----
+   DOM in 2D; head-locked canvas twin in XR, point + trigger a row.
+   One data table drives both, so they cannot disagree. */
+/* DEBUG_MENU_LAYOUT_START (pure data/layout; unit-tested offline) */
+var DEBUG_TOGGLES = [
+  { key: "dioramas",     label: "Portal dioramas", section: "Game" },
+  { key: "log",          label: "Log panel",       section: "Debug" },
+  { key: "gameObjects",  label: "Game objects",    section: "Debug" },
+  { key: "whiteMesh",    label: "White mesh",      section: "Debug" },
+  { key: "roomGeometry", label: "Room geometry",   section: "Debug" },
+  { key: "frameMetrics", label: "Frame metrics",   section: "Debug" }
+];
+var DEBUG_MENU_W = 520, DEBUG_MENU_PAD = 16;
+var DEBUG_MENU_SECTION_H = 44, DEBUG_MENU_ROW_H = 64;
+var DEBUG_MENU_ITEMS = [];
+(function buildDebugMenuItems() {
+  var lastSection = null;
+  for (var i = 0; i < DEBUG_TOGGLES.length; i++) {
+    var t = DEBUG_TOGGLES[i];
+    if (t.section !== lastSection) {
+      DEBUG_MENU_ITEMS.push({ type: "section", label: t.section });
+      lastSection = t.section;
+    }
+    DEBUG_MENU_ITEMS.push({ type: "toggle", key: t.key, label: t.label });
+  }
+})();
+var DEBUG_MENU_H = DEBUG_MENU_PAD * 2 + DEBUG_MENU_ITEMS.reduce(
+  function (sum, item) {
+    return sum + (item.type === "section" ? DEBUG_MENU_SECTION_H
+                                          : DEBUG_MENU_ROW_H);
+  }, 0);
+/* fracY: 0 at the menu's top edge, 1 at its bottom. Returns the
+   item under that height, or null in the padding. */
+function debugMenuItemAt(fracY) {
+  var y = fracY * DEBUG_MENU_H - DEBUG_MENU_PAD;
+  if (y < 0) return null;
+  for (var i = 0; i < DEBUG_MENU_ITEMS.length; i++) {
+    var item = DEBUG_MENU_ITEMS[i];
+    var h = item.type === "section" ? DEBUG_MENU_SECTION_H
+                                    : DEBUG_MENU_ROW_H;
+    if (y < h) return item;
+    y -= h;
+  }
+  return null;
+}
+/* DEBUG_MENU_LAYOUT_END */
+var debugMenuEl = document.getElementById("debugMenu");
+var frameMetricsEl = document.getElementById("frameMetrics");
+var debugMenuBtns = {};
+(function buildDebugMenuDom() {
+  for (var i = 0; i < DEBUG_MENU_ITEMS.length; i++) {
+    var item = DEBUG_MENU_ITEMS[i];
+    if (item.type === "section") {
+      var head = document.createElement("div");
+      head.className = "dbgSection";
+      head.textContent = item.label;
+      debugMenuEl.appendChild(head);
+    } else {
+      (function (key, label) {
+        var btn = document.createElement("button");
+        btn.className = "dbgRow";
+        btn.setAttribute("aria-pressed", "false");
+        var name = document.createElement("span");
+        name.textContent = label;
+        var state = document.createElement("span");
+        state.className = "dbgState";
+        btn.appendChild(name); btn.appendChild(state);
+        btn.addEventListener("click", function () { setDebugToggle(key); });
+        debugMenuEl.appendChild(btn);
+        debugMenuBtns[key] = { btn: btn, state: state };
+      })(item.key, item.label);
+    }
+  }
+})();
+var debugMenuCanvas = document.createElement("canvas");
+debugMenuCanvas.width = DEBUG_MENU_W; debugMenuCanvas.height = DEBUG_MENU_H;
+var debugMenuTex = new THREE.CanvasTexture(debugMenuCanvas);
+debugMenuTex.colorSpace = THREE.SRGBColorSpace;
+var DEBUG_MENU_PLANE_W = 0.34;
+var DEBUG_MENU_PLANE_H = DEBUG_MENU_PLANE_W * DEBUG_MENU_H / DEBUG_MENU_W;
+var debugMenuMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(DEBUG_MENU_PLANE_W, DEBUG_MENU_PLANE_H),
+  new THREE.MeshBasicMaterial({ map: debugMenuTex, transparent: true,
+    depthTest: false, depthWrite: false }));
+debugMenuMesh.renderOrder = 40; debugMenuMesh.visible = false;
+debugMenuMesh.frustumCulled = false;
+scene.add(debugMenuMesh);
+function drawDebugMenu() {
+  for (var i = 0; i < DEBUG_TOGGLES.length; i++) {
+    var t = DEBUG_TOGGLES[i], ref = debugMenuBtns[t.key];
+    if (ref) {
+      ref.btn.setAttribute("aria-pressed", dbgOpt[t.key] ? "true" : "false");
+      ref.state.textContent = dbgOpt[t.key] ? "ON" : "OFF";
+    }
+  }
+  var g = debugMenuCanvas.getContext("2d");
+  g.clearRect(0, 0, DEBUG_MENU_W, DEBUG_MENU_H);
+  g.fillStyle = "rgba(6,20,28,0.92)";
+  g.beginPath(); g.roundRect(4, 4, DEBUG_MENU_W - 8, DEBUG_MENU_H - 8, 22);
+  g.fill();
+  g.strokeStyle = "rgba(94,220,255,0.75)"; g.lineWidth = 3; g.stroke();
+  var y = DEBUG_MENU_PAD;
+  for (var j = 0; j < DEBUG_MENU_ITEMS.length; j++) {
+    var item = DEBUG_MENU_ITEMS[j];
+    if (item.type === "section") {
+      g.fillStyle = "#8fd8f2"; g.font = "bold 25px sans-serif";
+      g.textAlign = "left"; g.textBaseline = "middle";
+      g.fillText(item.label.toUpperCase(), DEBUG_MENU_PAD + 8,
+        y + DEBUG_MENU_SECTION_H / 2 + 4);
+      y += DEBUG_MENU_SECTION_H;
+    } else {
+      var on = !!dbgOpt[item.key];
+      g.fillStyle = "rgba(94,220,255,0.10)";
+      g.beginPath();
+      g.roundRect(DEBUG_MENU_PAD + 4, y + 5,
+        DEBUG_MENU_W - DEBUG_MENU_PAD * 2 - 8, DEBUG_MENU_ROW_H - 10, 14);
+      g.fill();
+      g.strokeStyle = "rgba(94,220,255,0.35)"; g.lineWidth = 2; g.stroke();
+      g.fillStyle = "#e8faff"; g.font = "600 30px sans-serif";
+      g.textAlign = "left"; g.textBaseline = "middle";
+      g.fillText(item.label, DEBUG_MENU_PAD + 22, y + DEBUG_MENU_ROW_H / 2 + 1);
+      // ON/OFF pill
+      var pillW = 92, pillX = DEBUG_MENU_W - DEBUG_MENU_PAD - 16 - pillW;
+      g.fillStyle = on ? "rgba(46,255,122,0.28)" : "rgba(255,255,255,0.14)";
+      g.beginPath();
+      g.roundRect(pillX, y + DEBUG_MENU_ROW_H / 2 - 19, pillW, 38, 19);
+      g.fill();
+      g.fillStyle = on ? "#9dffc4" : "#b8c8d0";
+      g.font = "bold 24px sans-serif"; g.textAlign = "center";
+      g.fillText(on ? "ON" : "OFF", pillX + pillW / 2,
+        y + DEBUG_MENU_ROW_H / 2 + 1);
+      y += DEBUG_MENU_ROW_H;
+    }
+  }
+  debugMenuTex.needsUpdate = true;
+}
+
+/* ---- frame-metrics placeholder window ----
+   Bare bones only (Michael, v2.1): ten placeholder lines in green /
+   orange / red, drawn once, no measurement. Real stages, timing
+   method and color thresholds are a plan in IDEAS_TODO.md, to be
+   reviewed before any implementation touches the frame loop. */
+var FRAME_METRIC_PLACEHOLDERS = [
+  ["frame total",        "fmOrange", "#ffa02e"],
+  ["sim ticks",          "fmGreen",  "#3dff7a"],
+  ["room mapping",       "fmGreen",  "#3dff7a"],
+  ["pose + instancing",  "fmOrange", "#ffa02e"],
+  ["portal dioramas",    "fmRed",    "#ff5040"],
+  ["main render submit", "fmOrange", "#ffa02e"],
+  ["particles + beams",  "fmGreen",  "#3dff7a"],
+  ["HUD + debug UI",     "fmGreen",  "#3dff7a"],
+  ["audio",              "fmGreen",  "#3dff7a"],
+  ["GPU (timer query)",  "fmRed",    "#ff5040"]
+];
+(function buildFrameMetricsDom() {
+  var title = document.createElement("div");
+  title.className = "fmTitle";
+  title.textContent = "FRAME METRICS (placeholder — not measuring)";
+  frameMetricsEl.appendChild(title);
+  for (var i = 0; i < FRAME_METRIC_PLACEHOLDERS.length; i++) {
+    var row = document.createElement("div");
+    row.className = FRAME_METRIC_PLACEHOLDERS[i][1];
+    row.textContent = FRAME_METRIC_PLACEHOLDERS[i][0] + "  — ms";
+    frameMetricsEl.appendChild(row);
+  }
+})();
+var frameMetricsCanvas = document.createElement("canvas");
+frameMetricsCanvas.width = 760; frameMetricsCanvas.height = 380;
+var frameMetricsTex = new THREE.CanvasTexture(frameMetricsCanvas);
+frameMetricsTex.colorSpace = THREE.SRGBColorSpace;
+var frameMetricsMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.34),
+  new THREE.MeshBasicMaterial({ map: frameMetricsTex, transparent: true,
+    depthTest: false, depthWrite: false }));
+frameMetricsMesh.renderOrder = 40; frameMetricsMesh.visible = false;
+frameMetricsMesh.frustumCulled = false;
+scene.add(frameMetricsMesh);
+(function drawFrameMetrics() {
+  var g = frameMetricsCanvas.getContext("2d");
+  g.clearRect(0, 0, 760, 380);
+  g.fillStyle = "rgba(6,20,28,0.90)";
+  g.beginPath(); g.roundRect(4, 4, 752, 372, 22); g.fill();
+  g.strokeStyle = "rgba(94,220,255,0.75)"; g.lineWidth = 3; g.stroke();
+  g.font = "26px ui-monospace, Menlo, Consolas, monospace";
+  g.textAlign = "left"; g.textBaseline = "top";
+  g.fillStyle = "#8fd8f2";
+  g.fillText("FRAME METRICS (placeholder — not measuring)", 24, 18);
+  for (var i = 0; i < FRAME_METRIC_PLACEHOLDERS.length; i++) {
+    g.fillStyle = FRAME_METRIC_PLACEHOLDERS[i][2];
+    g.fillText(FRAME_METRIC_PLACEHOLDERS[i][0] + "  — ms", 24, 54 + i * 31);
+  }
+  frameMetricsTex.needsUpdate = true;
+})();
+
+/* Show/hide the DOM debug UI from debugOn + toggles. XR twins are
+   positioned/visibility-flagged per frame in positionDebugSprites.
+   The metrics window sits under the log panel when the log is shown,
+   and in the log panel's spot when it is not. */
+function updateDebugUiVisibility() {
+  debugMenuEl.style.display = debugOn ? "block" : "none";
+  debugPanelEl.style.display = (debugOn && dbgOpt.log) ? "block" : "none";
+  frameMetricsEl.style.display =
+    (debugOn && dbgOpt.frameMetrics) ? "block" : "none";
+  if (debugOn && dbgOpt.frameMetrics && dbgOpt.log) {
+    frameMetricsEl.style.top =
+      (debugPanelEl.offsetTop + debugPanelEl.offsetHeight + 8) + "px";
+  } else {
+    frameMetricsEl.style.top = "";
+  }
+}
+function setDebugToggle(key, value) {
+  dbgOpt[key] = value !== undefined ? !!value : !dbgOpt[key];
+  applyDebugGroupVisibility();
+  if (key === "dioramas") applyPortalDioramaToggle();
+  if (key === "log" && dbgOpt.log && debugOn) drawDebugPanel();
+  drawDebugMenu();
+  updateDebugUiVisibility();
+}
+drawDebugMenu();
 function drawDebugButton() {
   var g = debugBtnCanvas.getContext("2d");
   g.clearRect(0, 0, 420, 104);
@@ -1420,6 +1710,7 @@ function drawDebugButton() {
   debugBtnTex.needsUpdate = true;
 }
 function drawDebugPanel() {
+  if (!dbgOpt.log) return;   // log toggle off: no canvas/DOM redraw cost
   var lines = debugLines();
   debugPanelEl.textContent = lines.join("\n");
   var g = debugPanelCanvas.getContext("2d");
@@ -1433,14 +1724,15 @@ function drawDebugPanel() {
     g.fillText(lines[i].slice(0, 46), 24, 20 + i * 31);
   }
   debugPanelTex.needsUpdate = true;
+  updateDebugUiVisibility();   // metrics window tracks the log's height
 }
 function toggleDebug(force) {
   debugOn = force !== undefined ? !!force : !debugOn;
   debugGroup.visible = debugOn;
   debugBtnEl.textContent = "Room debug: " + (debugOn ? "on" : "off");
   debugBtnEl.setAttribute("aria-pressed", debugOn ? "true" : "false");
-  debugPanelEl.style.display = debugOn ? "block" : "none";
-  if (debugOn) { rebuildDebugStatic(); drawDebugPanel(); }
+  if (debugOn) { rebuildDebugStatic(); drawDebugPanel(); drawDebugMenu(); }
+  updateDebugUiVisibility();
   drawDebugButton();
   if (typeof AudioSys !== "undefined") AudioSys.init();
 }
@@ -1494,7 +1786,9 @@ var _dbgOff = new THREE.Vector3();
 function positionDebugSprites() {
   var inXR = typeof G !== "undefined" && G.inXR;
   debugBtnMesh.visible = inXR;
-  debugPanelMesh.visible = inXR && debugOn;
+  debugPanelMesh.visible = inXR && debugOn && dbgOpt.log;
+  debugMenuMesh.visible = inXR && debugOn;
+  frameMetricsMesh.visible = inXR && debugOn && dbgOpt.frameMetrics;
   buildMesh.visible = inXR;
   fpsMesh.visible = inXR;
   // Shift the whole room-geometry overlay slightly toward the player
@@ -1533,21 +1827,50 @@ function positionDebugSprites() {
   _dbgOff.set(0.55, 0.36, -1.30).applyQuaternion(_dbgCamQuat);
   fpsMesh.position.copy(_dbgCamPos).add(_dbgOff);
   fpsMesh.quaternion.copy(_dbgCamQuat);
+  // toggle menu: right side under the FPS plate, right edges aligned
+  // (FPS plate is 0.21 wide centered at x=0.55; menu hangs below it)
+  _dbgOff.set(0.655 - DEBUG_MENU_PLANE_W / 2,
+    0.36 - 0.030 - 0.02 - DEBUG_MENU_PLANE_H / 2, -1.30)
+    .applyQuaternion(_dbgCamQuat);
+  debugMenuMesh.position.copy(_dbgCamPos).add(_dbgOff);
+  debugMenuMesh.quaternion.copy(_dbgCamQuat);
+  // frame metrics: under the log panel when it is shown (log plate is
+  // 0.50 tall centered at y=-0.08), else top-aligned in its spot
+  _dbgOff.set(-0.35, dbgOpt.log ? -0.52 : 0.00, -1.30)
+    .applyQuaternion(_dbgCamQuat);
+  frameMetricsMesh.position.copy(_dbgCamPos).add(_dbgOff);
+  frameMetricsMesh.quaternion.copy(_dbgCamQuat);
 }
-/* does this controller ray hit the in-world debug button? */
+/* Controller-ray hit test against a head-locked plate. Returns the
+   hit in plate-local meters ({x, y}, origin at plate center), or
+   null. All debug plates share the camera quaternion. */
 var _dbgHit = new THREE.Vector3(), _dbgAxis = new THREE.Vector3();
-function debugButtonHit(origin, dir) {
-  if (!debugBtnMesh.visible) return false;
-  _dbgAxis.set(0, 0, 1).applyQuaternion(_dbgCamQuat);   // button normal, toward viewer
+function debugPlateHit(mesh, halfW, halfH, origin, dir) {
+  if (!mesh.visible) return null;
+  _dbgAxis.set(0, 0, 1).applyQuaternion(_dbgCamQuat);   // plate normal, toward viewer
   var denom = dir.dot(_dbgAxis);
-  if (Math.abs(denom) < 1e-6) return false;
-  _dbgHit.copy(debugBtnMesh.position).sub(origin);
+  if (Math.abs(denom) < 1e-6) return null;
+  _dbgHit.copy(mesh.position).sub(origin);
   var t = _dbgHit.dot(_dbgAxis) / denom;
-  if (t < 0.1 || t > 3.5) return false;
-  _dbgHit.copy(origin).addScaledVector(dir, t).sub(debugBtnMesh.position);
+  if (t < 0.1 || t > 3.5) return null;
+  _dbgHit.copy(origin).addScaledVector(dir, t).sub(mesh.position);
   var right = new THREE.Vector3(1, 0, 0).applyQuaternion(_dbgCamQuat);
   var up = new THREE.Vector3(0, 1, 0).applyQuaternion(_dbgCamQuat);
-  return Math.abs(_dbgHit.dot(right)) <= 0.21 && Math.abs(_dbgHit.dot(up)) <= 0.065;
+  var lx = _dbgHit.dot(right), ly = _dbgHit.dot(up);
+  if (Math.abs(lx) > halfW || Math.abs(ly) > halfH) return null;
+  return { x: lx, y: ly };
+}
+/* does this controller ray hit the in-world debug button? */
+function debugButtonHit(origin, dir) {
+  return !!debugPlateHit(debugBtnMesh, 0.21, 0.065, origin, dir);
+}
+/* toggle key of the menu row this ray points at, or null */
+function debugMenuHit(origin, dir) {
+  var local = debugPlateHit(debugMenuMesh, DEBUG_MENU_PLANE_W / 2,
+    DEBUG_MENU_PLANE_H / 2, origin, dir);
+  if (!local) return null;
+  var item = debugMenuItemAt(0.5 - local.y / DEBUG_MENU_PLANE_H);
+  return item && item.type === "toggle" ? item.key : null;
 }
 
 /* ---------------- little dragon (held like a gun) ---------------- */
@@ -2919,6 +3242,7 @@ portals.forEach(function (portal, idx) {
       "}",
     side: THREE.DoubleSide, depthWrite: true, depthTest: true, fog: false
   });
+  portal.discFlatMat = portal.disc.material;   // flat black semicircle (v1 look)
   portal.disc.material = mat;
   portal.disc.frustumCulled = false;
   portal.discMat = mat;
@@ -2934,10 +3258,33 @@ portals.forEach(function (portal, idx) {
   };
 });
 
+/* Debug > Game > Portal dioramas toggle (v2.1). Rendering only:
+   off swaps each disc to its flat black material and skips every
+   diorama render-target pass below, so the FPS delta is the
+   dioramas' rendering cost. Game logic, spawning, recycling and
+   crossing are untouched. syncPortalAttrs() still runs when off:
+   the MAIN scene's crossing clip reads those attributes, so
+   skipping it would change how raiders slice at the portal plane.
+   The gold counters also still update (they are game UI, and only
+   redraw when the count changes). */
+function applyPortalDioramaToggle() {
+  for (var i = 0; i < portals.length; i++) {
+    var portal = portals[i];
+    if (portal.discMat && portal.discFlatMat) {
+      portal.disc.material = dbgOpt.dioramas ? portal.discMat
+                                             : portal.discFlatMat;
+    }
+  }
+}
 function renderPortalDioramas() {
   dioramaFrame++;
   if (qualityLevel >= 2 && (dioramaFrame & 1)) return;  // half-rate under load
   syncPortalAttrs();
+  if (!dbgOpt.dioramas) {
+    drawPortalCounter(portals[0], pileCounts[0]);
+    drawPortalCounter(portals[1], pileCounts[1]);
+    return;
+  }
   /* instanceColor is created lazily by the first setColorAt, which
      happens after clones are built: a clone that captured null
      renders units solid white (material color, no instance tint).
@@ -4324,6 +4671,14 @@ for (var ci = 0; ci < 2; ci++) {
         hapticPulse("xr" + idx, 0.5, 35);
         return;
       }
+      // pointing at a debug-menu row flips that toggle instead of firing
+      var menuKey = debugOn ? debugMenuHit(aim.origin, aim.dir) : null;
+      if (menuKey) {
+        ctrl.userData.debugSwallow = true;
+        setDebugToggle(menuKey);
+        hapticPulse("xr" + idx, 0.5, 35);
+        return;
+      }
       if (G.inXR && !xrState.layoutPlaced) { placeXRLayout(true); return; }
       if (G.mode === "menu") { startGame(); return; }
       if (G.mode === "over") {
@@ -4336,17 +4691,43 @@ for (var ci = 0; ci < 2; ci++) {
       if (ctrl.userData.debugSwallow) { ctrl.userData.debugSwallow = false; return; }
       triggerUp("xr" + idx);
     });
-    ctrl.addEventListener("squeezestart", function () {
-      toggleDebug();
-      hapticPulse("xr" + idx, 0.5, 35);
-    });
+    /* No squeezestart debug toggle (v2.1): squeeze was too easy to
+       hit by accident. Debug toggles from the top face button
+       (B on the right controller, Y on the left), polled in
+       pollDebugTopButton() — WebXR has no event for face buttons. */
     ctrl.addEventListener("disconnected", function () { ctrl.visible = false; });
     ctrl.addEventListener("connected", function (e) {
       ctrl.visible = true;
       ctrl.userData.gamepad = e.data && e.data.gamepad;
       ctrl.userData.handedness = e.data && e.data.handedness;
+      ctrl.userData.topBtnWasDown = undefined;   // re-arm B/Y edge detect
     });
   })(ci);
+}
+/* Top face button (B/Y) toggles debug, edge-triggered, either hand.
+   xr-standard gamepad mapping: buttons[5] is the secondary face
+   button — B on the right Touch controller, Y on the left, the
+   topmost of the pair. Polled once per frame from animate(). */
+function pollDebugTopButton() {
+  if (!G.inXR) return;
+  var fireFrom = -1;
+  for (var i = 0; i < xrControllers.length; i++) {
+    var ctrl = xrControllers[i];
+    var gp = ctrl.userData.gamepad;
+    var btn = gp && gp.buttons && gp.buttons[5];
+    var down = !!(btn && btn.pressed);
+    if (ctrl.userData.topBtnWasDown === undefined) {
+      ctrl.userData.topBtnWasDown = down;   // no fire on first sight
+      continue;
+    }
+    if (down && !ctrl.userData.topBtnWasDown && fireFrom < 0) fireFrom = i;
+    ctrl.userData.topBtnWasDown = down;
+  }
+  // fire once even if both top buttons land in the same frame
+  if (fireFrom >= 0) {
+    toggleDebug();
+    hapticPulse("xr" + fireFrom, 0.5, 35);
+  }
 }
 function hapticPulse(source, intensity, ms) {
   if (source.indexOf("xr") !== 0) return;
@@ -4521,7 +4902,7 @@ if (navigator.xr && navigator.xr.isSessionSupported) {
         "Stand or sit facing the middle of your room; the hoard and portals are placed inside the " +
         "detected room — hoard between you and the room center (on a table if one stands there), " +
         "portal domes attached inside its walls. Either controller works — quick trigger tap = flame, hold ½s = fireball. " +
-        "Squeeze (or point at the upper-left Room debug button and pull the trigger) to see the " +
+        "Press B/Y (or point at the upper-left Room debug button and pull the trigger) to see the " +
         "detected room geometry as transparent overlays."
       : "WebXR immersive-ar isn't available in this browser, so the preview simulates a living room. " +
         "On a Quest 3, open this page in the Quest Browser for passthrough mixed reality in your real room.");
@@ -4629,7 +5010,7 @@ function clearRoomRecords() {
     if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); }
   });
   room.meshRecords.forEach(function (rec) {
-    if (rec.overlay) { debugMeshGroup.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
+    if (rec.overlay) { if (rec.overlay.parent) rec.overlay.parent.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
     if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); }
   });
   room.planeRecords.clear(); room.meshRecords.clear();
@@ -4688,6 +5069,8 @@ function onXREnded() {
   endPanel.visible = false;
   debugBtnMesh.visible = false;
   debugPanelMesh.visible = false;
+  debugMenuMesh.visible = false;
+  frameMetricsMesh.visible = false;
   // restore preview layout + simulated room model
   clearRoomRecords();
   room.source = "preview";
@@ -5527,7 +5910,7 @@ function processRoomMapping(frame) {
         var verts = mesh.vertices, idx = mesh.indices;
         if (!verts.length || !idx.length || verts.length > 900000) return;
         if (!rec) { rec = {}; room.meshRecords.set(mesh, rec); }
-        if (rec.overlay) { debugMeshGroup.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
+        if (rec.overlay) { if (rec.overlay.parent) rec.overlay.parent.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
         if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); rec.occluder = null; }
         var geo = new THREE.BufferGeometry();
         geo.setAttribute("position",
@@ -5557,7 +5940,9 @@ function processRoomMapping(frame) {
         rec.overlay.add(fill); rec.overlay.add(wire);
         rec.overlay.matrixAutoUpdate = false;
         rec.overlay.matrix.fromArray(pose.transform.matrix);
-        debugMeshGroup.add(rec.overlay);
+        // white (global) mesh toggles separately from object meshes
+        (label === "global mesh" ? debugWhiteMeshGroup
+                                 : debugObjectMeshGroup).add(rec.overlay);
         // world AABB (sampled) for collider derivation
         var m = new THREE.Matrix4().fromArray(pose.transform.matrix);
         var v = new THREE.Vector3();
@@ -5576,7 +5961,7 @@ function processRoomMapping(frame) {
       });
       room.meshRecords.forEach(function (rec, mesh) {
         if (!seenMeshes.has(mesh)) {
-          if (rec.overlay) { debugMeshGroup.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
+          if (rec.overlay) { if (rec.overlay.parent) rec.overlay.parent.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
           if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); }
           room.meshRecords.delete(mesh);
           changed = true;
@@ -6003,6 +6388,7 @@ function animate(nowMs, frame) {
         placeXRLayout(false);   // fallback: floor-only pose layout
       }
     }
+    pollDebugTopButton();
     positionDebugSprites();
     if (debugOn) {
       mapTimer += dt;
@@ -6079,6 +6465,8 @@ window.__dragonRoomDebug = {
   room: room, layout: layout, xrState: xrState, portals: portals,
   gold: gold, units: units, pointInShield: pointInShield,
   toggleDebug: toggleDebug, debugLines: debugLines,
+  dbgOpt: dbgOpt, setDebugToggle: setDebugToggle,
+  debugMenuHit: debugMenuHit, debugMenuItemAt: debugMenuItemAt,
   computeRoomLayout: computeRoomLayout, roomCenterPoint: roomCenterPoint,
   resolveHoardSpot: resolveHoardSpot, pointInFloorPlanes: pointInFloorPlanes,
   chooseFloorPlane: chooseFloorPlane, selectActiveFloor: selectActiveFloor,

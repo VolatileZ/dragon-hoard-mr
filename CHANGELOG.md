@@ -5,6 +5,34 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.1 — 2026-12-27 1:02 AM ET
+
+Debug tooling refinement; no gameplay changes.
+
+- Debug toggle moved from squeeze (too easy to hit by accident) to
+  the top face button: B (right controller) / Y (left), polled
+  edge-triggered. Point-at-button + trigger and the D key still work.
+- Debug toggle menu on the right, under the FPS counter, visible
+  only in debug mode (DOM in 2D; head-locked canvas twin in MR,
+  point at a row + trigger). Two sections:
+  - Game: Portal dioramas (default on). Off = flat black portal
+    discs (v1 look) and no diorama render-target passes, to measure
+    their FPS cost. Rendering only; logic/crossing untouched,
+    crossing-clip attributes and gold counters still update. The
+    effect persists after exiting debug mode.
+  - Debug: Log panel (off), Game objects — portal/hoard/center/
+    center→player/player markers (off), White mesh (off), Room
+    geometry — floor/walls/doors/objects (on), Frame metrics (off).
+- Frame metrics is a placeholder window (ten green/orange/red
+  lines, drawn once, measures nothing), under the log panel when
+  shown, in its spot when not. Real design: plan in IDEAS_TODO.md.
+- Overlay groups split per toggle (room geometry / game objects /
+  white mesh / object meshes) so each toggle is a visibility flag.
+- Offline regression tests added: `tests/debug-menu.test.js`
+  (menu layout/hit mapping, defaults, wiring guards).
+- Fixed stale debug label: expected hoard is 30% center→player,
+  not 40%.
+
 ## v2.0 — 2026-12-27 12:44 AM ET (29a8c2d)
 
 - Stable milestone reference point. This is the v1.14 build
