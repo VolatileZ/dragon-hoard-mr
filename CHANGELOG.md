@@ -5,6 +5,24 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.9 — 2026-12-27 10:18 AM ET (prepared locally, not pushed)
+
+- Monotonic multi-part entity merge: furniture entities persist
+  for the session and only gain parts/completeness; records
+  disappearing from the plane/mesh stream never remove geometry.
+  Entities hold multiple footprint parts with per-part heights
+  (mesh body + plane top; wrongly-merged neighbors keep exact
+  geometry, no union hull). Matching: centroid containment
+  (+0.10m), overlap >0.35, centroid <0.35m + label compatibility,
+  top<->body (area ratio 0.4-1.6, height within 0.20m). Growth
+  guard rejects parts >2x entity area +1m2. Parts capped at 8.
+  Wall segments monotonic union. Placement gate: min 2.5s
+  (Meta's documented stream population window) + counts stable
+  300ms, 6s timeout, trigger skips.
+- Debug labels per entity (active room only; other rooms'
+  labels filtered), red labels only for filtered/misclassified
+  records. Yellow prisms drawn per part.
+
 ## v2.8 — 2026-12-27 9:13 AM ET (f287a3c)
 
 - Debug object labels: every furniture-ish mesh/plane record gets

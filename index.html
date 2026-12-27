@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.8";
-var BUILD_TIMESTAMP = "2026-12-27 9:13 AM ET";
+var BUILD_VERSION = "v2.9";
+var BUILD_TIMESTAMP = "2026-12-27 10:18 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -672,6 +672,8 @@ var room = {
   planeLabels: {}, meshLabels: {},
   enabledFeatures: [], captureRequested: false,
   geometryAtMs: 0, lastRebuildMs: 0, note: "",
+  entities: [],             // monotonic furniture entities (v2.9)
+  wallSegmentsSeen: [],     // monotonic wall segment union (v2.9)
   modelDirty: false,        // records changed since last model rebuild
   lastGeometryChangeMs: 0,  // when records last changed
   obstacleAudit: null       // last derivation counts (debug log)
@@ -792,14 +794,47 @@ function obstaclePoly(o) {
           { x: o.maxX, z: o.maxZ }, { x: o.minX, z: o.maxZ }];
 }
 /* OBSTACLE_POLY_END */
+function obstacleParts(o) {
+  return (o.parts && o.parts.length) ? o.parts : [o];
+}
 function obstacleContains(o, x, z, margin) {
-  var poly = obstaclePoly(o);
-  if (pointInPoly(x, z, poly)) return true;
-  return margin > 0 && polyEdgeDist(x, z, poly).d < margin;
+  var parts = obstacleParts(o);
+  for (var i = 0; i < parts.length; i++) {
+    var poly = obstaclePoly(parts[i]);
+    if (pointInPoly(x, z, poly)) return true;
+    if (margin > 0 && polyEdgeDist(x, z, poly).d < margin) return true;
+  }
+  return false;
+}
+/* Highest part top containing the point, or null. Multi-part
+   entities keep per-part heights (table top vs body, merged
+   neighbors of different heights). */
+function obstacleTopAt(o, x, z) {
+  var parts = obstacleParts(o), best = null;
+  for (var i = 0; i < parts.length; i++) {
+    if (pointInPoly(x, z, obstaclePoly(parts[i]))) {
+      if (best === null || parts[i].top > best) best = parts[i].top;
+    }
+  }
+  return best;
 }
 /* Push a circle center out of an obstacle footprint. Returns
    {x, z, nx, nz} (new center + outward normal) or null. */
 function obstaclePushOut(o, x, z, radius) {
+  var parts = obstacleParts(o);
+  if (parts.length > 1) {
+    // deepest penetration wins; iterate twice for overlapping parts
+    var cur = { x: x, z: z, nx: 0, nz: 0 }, hitAny = false;
+    for (var iter = 0; iter < 2; iter++) {
+      var moved = false;
+      for (var i = 0; i < parts.length; i++) {
+        var r = obstaclePushOut(parts[i], cur.x, cur.z, radius);
+        if (r) { cur = r; hitAny = true; moved = true; }
+      }
+      if (!moved) break;
+    }
+    return hitAny ? cur : null;
+  }
   var poly = obstaclePoly(o);
   var edge = polyEdgeDist(x, z, poly);
   var inside = pointInPoly(x, z, poly);
@@ -823,6 +858,15 @@ function obstaclePushOut(o, x, z, radius) {
    Returns hit t > 0 or null. Origin inside the prism: no hit,
    matching the old slab test. */
 function rayObstacleT(origin, dir, o, floorY) {
+  var parts = obstacleParts(o);
+  if (parts.length > 1) {
+    var best = null;
+    for (var pi = 0; pi < parts.length; pi++) {
+      var t = rayObstacleT(origin, dir, parts[pi], floorY);
+      if (t !== null && (best === null || t < best)) best = t;
+    }
+    return best;
+  }
   var yLo = floorY + (o.bottom || 0), yHi = floorY + o.top;
   var ty0 = 0, ty1 = Infinity;
   if (Math.abs(dir.y) < 1e-6) {
@@ -1366,8 +1410,14 @@ function debugPolygonOverlay(pts, color) {
   return grp;
 }
 function debugBoxOverlay(o) {
-  // footprint prism: top/bottom polygon outlines + vertical edges,
-  // yellow — the actual collider shape, not an axis-aligned box
+  // footprint prism per part: top/bottom polygon outlines + vertical
+  // edges, yellow — the actual collider shape, not an axis-aligned box
+  var parts = obstacleParts(o);
+  if (parts.length > 1) {
+    var all = new THREE.Group();
+    parts.forEach(function (part) { all.add(debugBoxOverlay(part)); });
+    return all;
+  }
   var poly = obstaclePoly(o);
   var bot = layout.floorY + (o.bottom || 0), top = layout.floorY + o.top;
   var grp = new THREE.Group();
@@ -1500,16 +1550,39 @@ function debugObjectLabel(lines, ok) {
   return spr;
 }
 function addObjectDebugLabels() {
+  // Active room only: other rooms' labels are clutter (Michael, v2.8)
+  function inActiveRoom(x, z) {
+    if (!layout.floorPoly || layout.floorPoly.length < 3) return true;
+    return pointInPoly(x, z, layout.floorPoly) ||
+      polyEdgeDist(x, z, layout.floorPoly).d <= 0.35;
+  }
   function sizeCm(a) {
     return Math.round((a.maxX - a.minX) * 100) + "x" +
            Math.round((a.maxZ - a.minZ) * 100) + "x" +
            Math.round((a.maxY - a.minY) * 100) + "cm";
   }
+  // Entities: one green label each, with part count + sources
+  (room.entities || []).forEach(function (e) {
+    if (!inActiveRoom(e.cx, e.cz)) return;
+    var srcs = e.parts.map(function (part) { return part.source; })
+      .filter(function (v, i, a) { return a.indexOf(v) === i; }).join("+");
+    var spr = debugObjectLabel(
+      [(e.label || "(unlabeled)") + " [" + srcs + "]",
+       sizeCm(e), "COLLIDER " + e.parts.length + " part" +
+         (e.parts.length === 1 ? "" : "s")],
+      true);
+    spr.position.set(e.cx, layout.floorY + e.top + 0.20, e.cz);
+    debugStaticGroup.add(spr);
+  });
+  // Records that did NOT become colliders: red label with reason
   room.meshRecords.forEach(function (rec) {
     if (rec.isWhiteMesh || !rec.aabb) return;
+    if (rec.derivation && rec.derivation.indexOf("COLLIDER") === 0) return;
     var l = rec.label || "(unlabeled)";
     if (l === "floor" || l === "ceiling" || l === "wall" ||
         l === "door" || l === "window") return;
+    if (!inActiveRoom((rec.aabb.minX + rec.aabb.maxX) / 2,
+                      (rec.aabb.minZ + rec.aabb.maxZ) / 2)) return;
     var spr = debugObjectLabel(
       [l + " [mesh]", sizeCm(rec.aabb), rec.derivation || "?"],
       rec.derivation === "COLLIDER");
@@ -1519,10 +1592,12 @@ function addObjectDebugLabels() {
   });
   room.planeRecords.forEach(function (rec) {
     if (!rec.aabb || !rec.center) return;
+    if (rec.derivation && rec.derivation.indexOf("COLLIDER") === 0) return;
     var l = rec.label || "(unlabeled)";
     var furnitureish = rec.kind === "furniture" ||
       /table|desk|couch|sofa|chair|bed|shelf|cabinet|storage/.test(l);
     if (!furnitureish) return;
+    if (!inActiveRoom(rec.center.x, rec.center.z)) return;
     var spr = debugObjectLabel(
       [l + " [plane]", sizeCm(rec.aabb), rec.derivation || "?"],
       rec.derivation === "COLLIDER");
@@ -1685,7 +1760,7 @@ function debugLines() {
     var oa = room.obstacleAudit;
     lines.push("  derivation: " + oa.meshRecords + " meshes/" +
       oa.planeRecords + " planes -> cand " + oa.meshCand + "m+" +
-      oa.planeCand + "p, filtered " + oa.filtered + ", deduped " +
+      oa.planeCand + "p, filtered " + oa.filtered + ", merged " +
       oa.deduped + ", accepted " + oa.accepted +
       (room.modelDirty ? " (model DIRTY)" : ""));
   }
@@ -3699,9 +3774,10 @@ function groundYAt(x, z, fromY) {
   var gy = layout.floorY;
   for (var i = 0; i < layout.obstacles.length; i++) {
     var o = layout.obstacles[i];
-    if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ &&
-        obstacleContains(o, x, z, 0)) {
-      var top = layout.floorY + o.top;
+    if (x > o.minX && x < o.maxX && z > o.minZ && z < o.maxZ) {
+      var partTop = obstacleTopAt(o, x, z);
+      if (partTop === null) continue;
+      var top = layout.floorY + partTop;
       if (fromY == null || fromY >= top - 0.06) gy = Math.max(gy, top);
     }
   }
@@ -5384,6 +5460,7 @@ function clearRoomRecords() {
     if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); }
   });
   room.planeRecords.clear(); room.meshRecords.clear();
+  room.entities = []; room.wallSegmentsSeen = [];
   room.planeLabels = {}; room.meshLabels = {};
   room.floorPoly = null; room.floorBounds = null; room.floorPlanePolys = [];
   xrState.hudWallDist = 0; xrState.hudAnchoredToGeometry = false;
@@ -6570,7 +6647,25 @@ function rebuildRoomModel() {
       }
     }
   });
-  layout.wallSegments = walls;
+  // Monotonic wall union (v2.9): segments once seen in the active
+  // room are never removed because a later frame didn't report them.
+  if (!room.wallSegmentsSeen) room.wallSegmentsSeen = [];
+  walls.forEach(function (w) {
+    var dup = room.wallSegmentsSeen.some(function (e) {
+      var same = Math.hypot(w.ax - e.ax, w.az - e.az) < 0.07 &&
+                 Math.hypot(w.bx - e.bx, w.bz - e.bz) < 0.07;
+      var flip = Math.hypot(w.ax - e.bx, w.az - e.bz) < 0.07 &&
+                 Math.hypot(w.bx - e.ax, w.bz - e.az) < 0.07;
+      if (same || flip) {
+        e.minY = Math.min(e.minY, w.minY);
+        e.maxY = Math.max(e.maxY, w.maxY);
+        return true;
+      }
+      return false;
+    });
+    if (!dup) room.wallSegmentsSeen.push(w);
+  });
+  layout.wallSegments = room.wallSegmentsSeen;
   // furniture colliders: footprint polygons, not AABBs (v2.3).
   // Mesh -> convex hull of projected sampled vertices; plane ->
   // the polygon as drawn. min/max kept as the polygon's AABB for
@@ -6652,27 +6747,133 @@ function rebuildRoomModel() {
       rec.derivation = "FILTERED " + obstacleRejectReason;
     }
   });
-  candidates.sort(function (a, b) { return b.pri - a.pri; });
-  var obstacles = [];
-  candidates.forEach(function (c) {
-    var dup = obstacles.some(function (o) {
-      if (obstacleContains(o, c.cx, c.cz, 0.03) ||
-          obstacleContains(c, o.cx, o.cz, 0.03)) return true;
-      var ix = Math.max(0, Math.min(c.maxX, o.maxX) - Math.max(c.minX, o.minX));
-      var iz = Math.max(0, Math.min(c.maxZ, o.maxZ) - Math.max(c.minZ, o.minZ));
+  /* Monotonic entity merge (v2.9): records are evidence, entities
+     are truth. Entities persist for the session and only gain
+     parts/completeness; a record disappearing from the stream
+     never removes geometry. Entities hold multiple footprint
+     parts (mesh body + plane top, or wrongly-merged neighbors)
+     with per-part heights — identity errors stay cosmetic because
+     geometry is preserved per part, never union-hulled. */
+  if (!room.entities) room.entities = [];
+  function labelsCompatible(a, b) {
+    if (!a || !b || a === b) return true;
+    var vague = { "": 1, other: 1, furniture: 1, surface: 1 };
+    if (vague[a] || vague[b]) return true;
+    var syn = { table: "desk", desk: "table", couch: "sofa", sofa: "couch" };
+    return syn[a] === b;
+  }
+  function partArea(part) {
+    return Math.abs(polySignedArea(obstaclePoly(part)));
+  }
+  function entityArea(e) {
+    return e.parts.reduce(function (sum, part) { return sum + partArea(part); }, 0);
+  }
+  function matchScore(part, e) {
+    // returns 0 = no match, higher = stronger
+    var score = 0;
+    var compat = labelsCompatible(part.label, e.label);
+    for (var i = 0; i < e.parts.length; i++) {
+      var ep = e.parts[i];
+      var ix = Math.max(0, Math.min(part.maxX, ep.maxX) - Math.max(part.minX, ep.minX));
+      var iz = Math.max(0, Math.min(part.maxZ, ep.maxZ) - Math.max(part.minZ, ep.minZ));
       var inter = ix * iz;
-      var minArea = Math.min(Math.abs(polySignedArea(obstaclePoly(c))),
-                             Math.abs(polySignedArea(obstaclePoly(o))));
-      return minArea > 0 && inter / minArea > 0.85;
+      var minArea = Math.min(partArea(part), partArea(ep));
+      var overlap = minArea > 0 ? inter / minArea : 0;
+      if (obstacleContains(ep, part.cx, part.cz, 0.10) ||
+          obstacleContains(part, ep.cx, ep.cz, 0.10)) {
+        score = Math.max(score, 2 + overlap);
+      } else if (overlap > 0.35) {
+        score = Math.max(score, 1 + overlap);
+      }
+      // top<->body: plane top over mesh body, similar area/height
+      if (part.source === "plane" && ep.source === "mesh" &&
+          obstacleContains(ep, part.cx, part.cz, 0.10)) {
+        var areaRatio = partArea(part) / Math.max(0.01, partArea(ep));
+        if (areaRatio >= 0.4 && areaRatio <= 1.6 &&
+            Math.abs(part.top - ep.top) <= 0.20) {
+          score = Math.max(score, 4);
+        }
+      }
+    }
+    if (score === 0 && compat &&
+        Math.hypot(part.cx - e.cx, part.cz - e.cz) < 0.35) {
+      score = 0.5;
+    }
+    if (!compat && score < 2) return 0;  // weak match needs label agreement
+    return score;
+  }
+  function refreshEntity(e) {
+    // cap parts: drop smallest-area (subsumed by bigger parts)
+    while (e.parts.length > 8) {
+      var smallest = 0;
+      for (var i = 1; i < e.parts.length; i++) {
+        if (partArea(e.parts[i]) < partArea(e.parts[smallest])) smallest = i;
+      }
+      e.parts.splice(smallest, 1);
+    }
+    var largest = e.parts[0];
+    e.parts.forEach(function (part) {
+      if (partArea(part) > partArea(largest)) largest = part;
     });
-    if (!dup) {
-      obstacles.push(c);
-      if (c.rec) c.rec.derivation = "COLLIDER";
+    e.pts = largest.pts; e.cx = largest.cx; e.cz = largest.cz;
+    e.minX = Math.min.apply(null, e.parts.map(function (p) { return p.minX; }));
+    e.maxX = Math.max.apply(null, e.parts.map(function (p) { return p.maxX; }));
+    e.minZ = Math.min.apply(null, e.parts.map(function (p) { return p.minZ; }));
+    e.maxZ = Math.max.apply(null, e.parts.map(function (p) { return p.maxZ; }));
+    e.top = Math.max.apply(null, e.parts.map(function (p) { return p.top; }));
+    e.bottom = Math.min.apply(null, e.parts.map(function (p) { return p.bottom || 0; }));
+    e.derivation = "COLLIDER";
+    return e;
+  }
+  candidates.sort(function (a, b) { return b.pri - a.pri; });
+  candidates.forEach(function (part) {
+    var best = null, bestScore = 0;
+    room.entities.forEach(function (e) {
+      var sc = matchScore(part, e);
+      if (sc > bestScore) { bestScore = sc; best = e; }
+    });
+    if (best) {
+      // growth guard: probable bad record/outlier
+      if (partArea(part) > 2 * entityArea(best) + 1.0) {
+        audit.filtered++;
+        if (part.rec) part.rec.derivation = "FILTERED growth guard";
+        return;
+      }
+      // replace a near-identical part (same source, centroid close,
+      // similar area) instead of accumulating duplicates; keep the
+      // larger footprint / higher top (monotonic within the part)
+      var replaced = false;
+      for (var i = 0; i < best.parts.length; i++) {
+        var ep = best.parts[i];
+        if (ep.source === part.source &&
+            Math.hypot(ep.cx - part.cx, ep.cz - part.cz) < 0.15) {
+          if (partArea(part) >= partArea(ep)) {
+            part.top = Math.max(part.top, ep.top);
+            best.parts[i] = part;
+          } else {
+            ep.top = Math.max(ep.top, part.top);
+          }
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) best.parts.push(part);
+      // label: most specific ever seen, never downgrade
+      var vague = { "": 1, other: 1, furniture: 1, surface: 1 };
+      if (vague[best.label] && !vague[part.label]) best.label = part.label;
+      best.lastSeenMs = performance.now();
+      refreshEntity(best);
+      audit.deduped++;   // merged into existing entity
+      if (part.rec) part.rec.derivation = "COLLIDER (merged)";
     } else {
-      audit.deduped++;
-      if (c.rec) c.rec.derivation = "DEDUPED";
+      var e = { label: part.label, source: "entity", parts: [part],
+        firstSeenMs: performance.now(), lastSeenMs: performance.now() };
+      refreshEntity(e);
+      room.entities.push(e);
+      if (part.rec) part.rec.derivation = "COLLIDER";
     }
   });
+  var obstacles = room.entities.slice();
   audit.accepted = obstacles.length;
   room.obstacleAudit = audit;
   layout.obstacles = obstacles;
@@ -6907,7 +7108,7 @@ function animate(nowMs, frame) {
       var streamSettled = !room.modelDirty &&
         performance.now() - xrState.geomCountStableSinceMs > 300;
       var settleTimeout = waitedMs > 6000;
-      if (poseReady && hasFloor && waitedMs > 1000 &&
+      if (poseReady && hasFloor && waitedMs > 2500 &&
           (streamSettled || settleTimeout) &&
           (layout.wallSegments.length > 0 || waitedMs > 3000)) {
         placeXRLayout(false);

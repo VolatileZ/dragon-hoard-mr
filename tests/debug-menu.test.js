@@ -300,12 +300,22 @@ check("object debug labels show label, cm size, derivation verdict", () => {
   assert(html.includes("function debugObjectLabel(lines, ok)"));
   assert(html.includes("addObjectDebugLabels();"));
   assert(html.includes('rec.derivation = "COLLIDER"'));
-  assert(html.includes('rec.derivation = "DEDUPED"'));
+  assert(html.includes('"COLLIDER (merged)"'));
   assert(html.includes('"FILTERED " + obstacleRejectReason'));
 });
 
 check("portal candidates only sample active-room walls", () => {
   assert(html.includes("polyEdgeDist(mx, mz, layout.floorPoly).d > 0.35"));
+});
+
+check("monotonic multi-part entity merge (v2.9)", () => {
+  assert(html.includes("room.entities"));
+  assert(html.includes("function matchScore(part, e)"));
+  assert(html.includes("FILTERED growth guard"));
+  assert(html.includes("while (e.parts.length > 8)"));
+  assert(html.includes("function obstacleTopAt(o, x, z)"));
+  assert(html.includes("room.wallSegmentsSeen"));
+  assert(html.includes("waitedMs > 2500"));
 });
 
 check("build label is a v<major>.<minor> version", () => {
