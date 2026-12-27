@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.8 — 2026-12-26 11:31 PM ET (prepared, not yet pushed)
+## v1.8 — 2026-12-26 11:31 PM ET (177a7a1)
 
 - Fix solid-green portal discs: while XR is presenting, three.js
   `renderer.render()` replaces the passed camera with the XR eye
