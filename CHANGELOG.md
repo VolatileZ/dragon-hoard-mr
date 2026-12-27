@@ -5,6 +5,11 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.5 — 2026-12-27 2:05 PM ET
+
+- Portal candidates hard-rejected unless both diameter endpoints
+  lie on the wall segment (outer-corner overhang fix).
+
 ## v3.4 — 2026-12-27 1:55 PM ET
 
 - Portal scoring prefers farther portals.

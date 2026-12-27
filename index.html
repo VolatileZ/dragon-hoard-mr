@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.4";
-var BUILD_TIMESTAMP = "2026-12-27 1:55 PM ET";
+var BUILD_VERSION = "v3.5";
+var BUILD_TIMESTAMP = "2026-12-27 2:05 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -5855,6 +5855,9 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx)
         var candRec = { x: px, z: pz, inx: inx, inz: inz,
           portal: portalIdx || 0, status: "rejected", blocked: 0, score: null };
         portalCandidateDebug.push(candRec);
+        // Diameter endpoints must still be on this wall (v3.5):
+        // near an outer corner the dome edge hung past the wall.
+        if (endDist < R * 0.95) continue;
         if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) continue;
         if (!portalWallClear(px, pz, inx, inz, hoard, playerPos)) continue;
         if (!portalFootprintClear(px, pz, inx, inz)) continue;
