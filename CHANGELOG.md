@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.1 — 2026-12-27 1:02 AM ET
+## v2.1 — 2026-12-27 1:02 AM ET (8b3db84)
 
 Debug tooling refinement; no gameplay changes.
 

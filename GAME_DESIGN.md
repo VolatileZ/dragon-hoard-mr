@@ -1,7 +1,8 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.1: debug tooling — B/Y toggle, toggle
-menu, diorama on/off, frame-metrics placeholder). This file describes the game as it
+Last updated: 2026-12-27 (v2.1 live on main, pushed as 8b3db84:
+debug tooling — B/Y toggle, toggle menu, diorama on/off,
+frame-metrics placeholder). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
