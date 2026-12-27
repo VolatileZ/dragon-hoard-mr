@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.10 — 2026-12-26 11:46 PM ET (prepared, not yet pushed)
+## v1.10 — 2026-12-26 11:46 PM ET (3650dc8)
 
 - Whitish raiders inside the portal: the disc is opaque (no
   transparent layer); the wash was forest fog starting 1.6m from
