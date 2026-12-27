@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.18";
-var BUILD_TIMESTAMP = "2026-12-27 12:14 PM ET";
+var BUILD_VERSION = "v3.0";
+var BUILD_TIMESTAMP = "2026-12-27 12:26 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2345,25 +2345,9 @@ var hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 340 / 512),
 hudMesh.renderOrder = 15; hudMesh.visible = false; hudMesh.frustumCulled = false;
 scene.add(hudMesh);
 var hudSprite = hudMesh;   // legacy alias: visibility toggles use this name
-/* Loading / press-to-start plate (v2.13): head-locked, shown in XR
-   while room geometry collects, then prompts for trigger. */
-var loadingCanvas = document.createElement("canvas");
-loadingCanvas.width = 720; loadingCanvas.height = 300;
-var loadingTex = new THREE.CanvasTexture(loadingCanvas);
-var loadingPlate = new THREE.Mesh(
-  new THREE.PlaneGeometry(0.72, 0.30),
-  new THREE.MeshBasicMaterial({ map: loadingTex, transparent: true,
-    depthTest: false, depthWrite: false }));
-loadingPlate.renderOrder = 999;
-loadingPlate.visible = false;
-loadingPlate.frustumCulled = false;
-scene.add(loadingPlate);
-var loadingPlateState = "";
-function hideLoadingPlate() { loadingPlate.visible = false; }
-function updateLoadingPlate(time) {
+function updateWallPanelState(time) {
   // Unified wall panel: provisional head-locked float during
   // loading (wall unknown yet), wall-mounted from placement on.
-  loadingPlate.visible = false;
   if (!G.inXR) return;
   hudMesh.visible = true;
   if (G.mode === "loading") {
@@ -2377,18 +2361,6 @@ function updateLoadingPlate(time) {
     hudMesh.scale.set(0.9, 0.9, 1);
   }
 }
-/* MR end-of-game summary: same title/score/text as the DOM end card,
-   on a panel in the middle of the room facing the player (DOM is not
-   visible in XR, so previously the game just silently stopped). */
-var endCanvas = document.createElement("canvas");
-endCanvas.width = 768; endCanvas.height = 512;
-var endTex = new THREE.CanvasTexture(endCanvas);
-endTex.colorSpace = THREE.SRGBColorSpace;
-var endPanel = new THREE.Mesh(new THREE.PlaneGeometry(1, 512 / 768),
-  new THREE.MeshBasicMaterial({ map: endTex, transparent: true,
-    depthWrite: false, opacity: 0.97 }));
-endPanel.renderOrder = 16; endPanel.visible = false;
-endPanel.frustumCulled = false; scene.add(endPanel);
 function wrapCanvasText(g, text, cx, y, maxWidth, lineHeight) {
   var words = text.split(" "), line = "";
   for (var i = 0; i < words.length; i++) {
@@ -2399,42 +2371,6 @@ function wrapCanvasText(g, text, cx, y, maxWidth, lineHeight) {
   }
   if (line) { g.fillText(line, cx, y); y += lineHeight; }
   return y;
-}
-function showEndPanel(title, score, text) {
-  var g = endCanvas.getContext("2d");
-  g.clearRect(0, 0, 768, 512);
-  g.fillStyle = "rgba(24,12,6,0.88)";
-  g.beginPath(); g.roundRect(10, 10, 748, 492, 30); g.fill();
-  g.strokeStyle = "rgba(255,183,77,0.85)"; g.lineWidth = 4; g.stroke();
-  g.textAlign = "center";
-  g.fillStyle = "#ffd34d"; g.font = "bold 64px Georgia, serif";
-  g.fillText(title, 384, 108);
-  g.fillStyle = "#ffe082"; g.font = "40px Georgia, serif";
-  var y = wrapCanvasText(g, score, 384, 178, 660, 50);
-  g.fillStyle = "#f0dfc2"; g.font = "32px sans-serif";
-  y = wrapCanvasText(g, text, 384, y + 26, 640, 44);
-  g.fillStyle = "#ffb74d"; g.font = "bold 34px sans-serif";
-  g.fillText("Pull the trigger to defend again", 384, 462);
-  endTex.needsUpdate = true;
-  // middle of the room, facing the player; if the player is standing
-  // near the center, push the panel out to a readable distance
-  var player = (typeof xrState !== "undefined" && xrState.playerPos)
-    ? xrState.playerPos : camera.position;
-  var cx = layout.roomCenter.x, cz = layout.roomCenter.z;
-  var dx = cx - player.x, dz = cz - player.z;
-  var dist = Math.hypot(dx, dz);
-  if (dist < 0.9) {
-    var dl = dist || 1;
-    if (dist < 0.05) { dx = 0; dz = -1; dl = 1; }
-    cx = player.x + (dx / dl) * 0.9;
-    cz = player.z + (dz / dl) * 0.9;
-    dist = 0.9;
-  }
-  var width = clamp(dist * 0.42, 0.85, 1.35);
-  endPanel.scale.set(width, width, 1);
-  endPanel.position.set(cx, layout.floorY + 1.32, cz);
-  endPanel.lookAt(player.x, layout.floorY + 1.32, player.z);
-  endPanel.visible = true;
 }
 /* Mount the status panel flat on a wall in front of the player,
    COMPLETELY visible: the whole panel rectangle — not just its
@@ -4027,7 +3963,6 @@ function startWave(wave) {
 function prepareReady() {
   // Load gold/portals in and wait: player looks around, trigger
   // begins. Used after placement and after end-game restart.
-  endPanel.visible = false;
   for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
   for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
   for (var f = 0; f < fireballs.length; f++) { fireballs[f].active = false; fireballs[f].mesh.visible = false; }
@@ -4039,8 +3974,6 @@ function prepareReady() {
 }
 function startGame(fromReady) {
   goldNuggets.visible = true; goldCoins.visible = true;
-  hideLoadingPlate();
-  endPanel.visible = false;
   for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
   for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
   for (var f = 0; f < fireballs.length; f++) { fireballs[f].active = false; fireballs[f].mesh.visible = false; }
@@ -5619,7 +5552,6 @@ function onXREnded() {
   scene.fog = new THREE.Fog(0x1a120c, 7, 16);
   previewDragon.visible = true;
   hudSprite.visible = false;
-  endPanel.visible = false;
   debugBtnMesh.visible = false;
   debugPanelMesh.visible = false;
   debugMenuMesh.visible = false;
@@ -7113,7 +7045,6 @@ document.getElementById("againBtn").addEventListener("click", function () {
 });
 document.getElementById("menuBtn").addEventListener("click", function () {
   G.mode = "menu";
-  endPanel.visible = false;
   document.getElementById("endCard").style.display = "none";
   document.getElementById("card").style.display = "block";
   document.getElementById("hud").style.display = "none";
@@ -7184,7 +7115,7 @@ function animate(nowMs, frame) {
     }
 
     if (G.inXR && frame) processRoomMapping(frame);
-    updateLoadingPlate(G.time);
+    updateWallPanelState(G.time);
     if (G.inXR && !xrState.layoutPlaced) {
       // Give plane/mesh detection a moment to report the room before
       // placing the hoard/portals, so placement honors real walls and

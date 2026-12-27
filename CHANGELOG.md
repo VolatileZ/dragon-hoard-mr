@@ -5,6 +5,14 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.0 — 2026-12-27 12:26 PM ET
+
+- Major milestone: monotonic multi-part room model (v2.9–v2.10),
+  loading/ready flow + unified wall panel (v2.13–v2.17),
+  branch-build hosting (v2.18). Audit pass: dead loading-plate/
+  end-panel code removed, docs aligned (design/development/TODO),
+  picker + panel-state test guards added (32 checks).
+
 ## v2.18 — 2026-12-27 12:14 PM ET
 
 - Branch-build hosting core: builds/manifest.json + "Builds"

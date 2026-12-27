@@ -23,6 +23,8 @@ them. Design lives in GAME_DESIGN.md, history in CHANGELOG.md.
   runs in the background after the reply and is reported when it
   finishes, flagging immediately if it fails. Never hold the
   reply for verification.
+- At every major version cut, audit docs/code alignment and check
+  IDEAS_TODO.md for items to remove (done/stale) or add.
 - One change at a time where practical; Michael may explicitly batch.
 - If a change hits snags, stop and ask Michael for advice — don't
   plow through it. Same when he asks for an audit/report: report
@@ -32,8 +34,9 @@ them. Design lives in GAME_DESIGN.md, history in CHANGELOG.md.
   don't merge stale branches.
 - Never regress world-locked behavior.
 - Two failed fixes on the same issue → stop and reassess.
-- Michael flips the GitHub Pages source branch himself. No subfolder
-  deploys. Work on `main` unless he directs otherwise.
+- Michael flips the GitHub Pages source branch himself for
+  rollback. Work on `main`; branch builds sub-deploy under
+  `builds/<branch>/` + manifest (v2.18, see GAME_DESIGN.md).
 - MR only: no developer accounts, no sideloading, no VR fallback.
 - Docs and code stay in sync, always: a change isn't done until
   GAME_DESIGN.md / CHANGELOG.md (and README/DEVELOPMENT if affected)
@@ -57,8 +60,8 @@ push/deploy a new version.
   build itself is v<major>.0 — e.g. v1.14 became **v2.0**, the
   stable reference point for that milestone — and subsequent game
   commits continue from there (v2.1, v2.2, …). Never continue the
-  old minor sequence after a major bump (no v1.15, and no v2.15,
-  after v2.0). (Clarified by Michael, 2026-12-27.)
+  old minor sequence after a major bump (v1.14 → v2.0 → v2.1…;
+  never v1.15). (Clarified by Michael, 2026-12-27.)
 - Build label upper-left shows version + build timestamp in Eastern
   Time. FPS counter upper-right. Both always visible, 2D and MR.
 - Doc-only commits don't bump the game version (the label describes
@@ -76,9 +79,9 @@ push/deploy a new version.
   layout/hit mapping, toggle defaults and wiring invariants. Run it
   after touching debug UI, toggles, or the diorama render path; add
   a check when a new toggle or invariant lands.
-- After pushing, verify the live GitHub Pages file hash matches the
-  approved local build before reporting it live; send a cache-busted
-  test link (`?v=<short-sha>`).
+- After pushing, reply with the cache-busted test link
+  (`?v=<short-sha>`) immediately; verify the live GitHub Pages file
+  hash in the background and report when done (see one-push rule).
 
 ## Deploy mechanics
 

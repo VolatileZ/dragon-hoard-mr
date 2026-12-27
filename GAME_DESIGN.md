@@ -1,7 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.18: branch-build picker +
-builds/manifest.json). This file describes the game as it
+Last updated: 2026-12-27 (v3.0: monotonic room model,
+loading/ready flow, unified wall panel, branch-build hosting). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -152,6 +152,21 @@ orientation. This is what gameplay runs on:
   global mesh (no label, no furniture plane) gets no collider —
   known gap.
 
+**Monotonic entity merge (v2.9):** WebXR plane/mesh detection is a
+live perception stream, not a static dump — records appear, merge,
+split and relabel based on gaze/tracking, and there is no static
+scene-query API on the web (native MRUK only). So furniture records
+merge into persistent multi-part entities that only grow: top plane
++ body mesh become parts of one entity (each part keeps its own
+footprint + top; identity errors are cosmetic, geometry stays
+exact), never deleted on disappearance, growth-guarded, walls
+unioned. Tall furniture (shelf/storage to 2.45m) is furniture by
+label, not ceiling by height (v2.10). Known gaps: steering and
+tabletop-hoard use the largest part; floor outline not yet
+monotonic; small-on-top objects (monitor on desk) merge into the
+host entity — workaround is deleting the monitor in Space Setup
+(the v2.11 area-ratio guard broke desk merging and was reverted).
+
 **Multiple rooms:** Space Setup persists up to 15 scanned rooms and may
 hand the page geometry from more than the active one. WebXR exposes no
 room ID or active-room flag, so everything placement-related filters by
@@ -176,9 +191,15 @@ coordinates normally don't overlap the active room).
 - Always visible: FPS counter (upper-right), build label
   "vX.Y · timestamp ET" (upper-left, below Room debug button). DOM
   plates in 2D, head-locked twins in MR.
-- HUD (wave, gold, breath) on the wall in front of the player in MR.
-- End-of-game summary mid-room facing the player in MR (same content
-  as the 2D end card), pull trigger to play again.
+- Unified wall panel in MR (v2.15): one panel mounted on the wall
+  in front of the player carries every state — loading (spinner
+  while geometry collects; floats provisionally until placement,
+  wall unknown), ready (game UI + "Pull the trigger to begin"
+  under it; gold/portals already loaded, look around first),
+  playing (wave/gold/breath), and end summary (score two lines,
+  auto-fit text; trigger returns to ready, not straight into a
+  restart). Placement waits for the geometry stream to settle
+  (min 2.5s, counts stable 300ms, 6s timeout, trigger skips).
 - Room debug (upper-left button, D key, or the top face button —
   B on the right controller, Y on the left; squeeze was removed in
   v2.1, too easy to hit by accident): transparent labeled geometry
@@ -199,7 +220,10 @@ coordinates normally don't overlap the active room).
     sync (the main scene reads them). Gold counters still update.
   - **Debug** — what debug mode displays, hidden with it:
     *Log panel* (diagnostics panel, default off), *Game objects*
-    (portal/hoard/center/player markers, default off), *Portal
+    (portal/hoard/center/player markers + per-object labels:
+    Quest label, source, bbox cm, COLLIDER/FILTERED verdict,
+    active room only; default off — labels moved here v2.13 so
+    Room geometry stays uncluttered), *Portal
     candidates* (every candidate sampled at placement, colored by
     outcome: green clear, orange furniture-blocked, grey rejected
     by a hard test, white chosen; default off), *White mesh* (global-mesh overlay, drawn white,
@@ -234,11 +258,17 @@ coordinates normally don't overlap the active room).
   no VR fallback (Michael, firm).
 - Single self-contained `index.html`; audio is synthesized, no assets.
   A 2D mode exists for desktop/phone preview and testing.
+- Branch-build hosting (v2.18): `builds/<branch>/index.html` rolling
+  builds + `builds/manifest.json`; main menu "Builds" button opens a
+  picker (hidden when manifest missing/empty, so branch builds show
+  no button — their relative fetch 404s). Sub-deploy commits touch
+  only `builds/<branch>/` + manifest. Main snapshots skipped
+  (Michael, 2026-12-27). Test builds: test-size-small/big.
 
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback. Currently v2.18 (v2.0 = the stable milestone
+  headset feedback. Currently v3.0 (v2.0 = the stable milestone
   reference point, 29a8c2d; a major bump resets the minor version
   to 0 — see DEVELOPMENT.md).
 - `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,

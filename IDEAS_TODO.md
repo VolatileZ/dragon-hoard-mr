@@ -4,43 +4,17 @@ Not committed. Michael picks what gets built; Kit doesn't start
 anything here unasked. Created 2026-12-27 at the v2.0 milestone.
 Current game state: GAME_DESIGN.md. History: CHANGELOG.md.
 
-## Sub-deploy system (designed 2026-12-27, NOT built — finish
-## collider debugging first; Michael: don't switch context)
+## Sub-deploy system (BUILT 2026-12-27, v2.18)
 
-Parallel work (e.g. an animations side chat) needs deployment
-without branch-flipping Pages or racing main. Agreed design:
-
-- `builds/<branch>/index.html` — one rolling build per branch
-  (e.g. `builds/animations/`), overwritten per sub-deploy. No
-  version subfolders (size discipline; each index.html is 1.5MB).
-- `builds/main-vX.0/index.html` — snapshot of main only on major
-  version bumps, as milestone backups.
-- `builds/manifest.json` — one entry per build: branch, path,
-  date, based-on main version, one-line note. Root game fetches it
-  (relative path, works from root or inside a build folder) and
-  renders a build picker on the 2D start screen; picking one
-  navigates. Fully dynamic: no root index.html edits per deploy.
-  (GitHub API listing rejected: rate-limited, slower.)
-- Commit hygiene (decoupling is the point):
-  - Main build: `vX.Y: <change>` — root index.html + docs.
-  - Sub-deploy: `Sub-deploy: <branch> — <change>` — touches ONLY
-    `builds/<branch>/` + manifest. Root game untouched; a branch
-    can never break the live game; main history stays readable.
-  - Snapshot: `Snapshot: main vX.0` — only `builds/main-vX.0/` +
-    manifest.
-- Branch version labels distinct (e.g. `v2.8-anim.1`) so the
-  version plate shows which build you're in and what main version
-  it forked from. Periodic re-sync of branch onto latest main
-  (copy main down, re-apply branch diff) keeps eventual merge
-  clean; manifest "based on" makes drift visible. Merge = port
-  branch diff into main as a normal versioned build, delete folder.
-- Cost: ~1.5MB per active branch + per major snapshot. Pages
-  limits (~1GB site, ~100GB/mo) are non-issues at our pace.
-- First step when built: manifest + picker UI as a normal main
-  version, plus `builds/main-v2.0` snapshot (v2.0 = relabeled
-  v1.14; code in history / `v2` branch is pre-relabel snapshot).
-- Animations is the motivating parallel task (decoupled from
-  geometry/placement code; own side chat briefed from repo docs).
+Live: `builds/<branch>/index.html` rolling builds +
+`builds/manifest.json` + main-menu Builds picker (hidden when
+manifest missing/empty). Sub-deploy commits touch only
+`builds/<branch>/` + manifest; branch labels distinct
+(e.g. `v2.18-small.1`); merge = port diff to main, delete folder.
+Main snapshots skipped (Michael); easy to add later. Test builds
+test-size-small/big deployed and verified. Animations is the
+motivating parallel task (own side chat briefed from repo docs).
+Manifest contention: serialize sub-deploys (one file on main).
 
 ## Open design questions / known gaps
 
@@ -52,6 +26,16 @@ without branch-flipping Pages or racing main. Agreed design:
 - Scorch/ash marks and burning deaths.
 - Other-room furniture colliders not filtered (known gap; their
   coordinates normally don't overlap the active room).
+- Floor outline monotonicity (walls/furniture merge monotonically
+  since v2.9; floor still re-derived).
+- Steering/tabletop use largest entity part (collision is per-part
+  exact; steering may clip a smaller part's corner).
+- Small-on-top merge (monitor/desk): v2.11 guard reverted; needs a
+  smarter discriminator than area ratio alone.
+- Clean out test branches (test-size-small/big) once real branch
+  builds exist.
+- Portal position variety (beyond far-left/far-right walls).
+- Units should return to the same portal they came from.
 
 ## Michael's list (2026-12-27)
 
