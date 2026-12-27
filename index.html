@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.9";
-var BUILD_TIMESTAMP = "2026-12-27 6:04 PM ET";
+var BUILD_VERSION = "v3.10";
+var BUILD_TIMESTAMP = "2026-12-27 6:24 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -4875,6 +4875,17 @@ function explode(pos, radius) {
   burst(pos.x, pos.y, pos.z, 44, 1.15, 0.75, FLAME_COLORS, 1.1, 0.35);
   burst(pos.x, pos.y, pos.z, 14, 0.55, 1.1, [0x8a8a8a, 0x5a5a5a], 0.7, 0.25);
   var R = radius || CFG.blastRadius;
+  // Own blast never throws things behind the player (v3.10):
+  // damp 85% of the velocity component toward the player.
+  var _tp = layout.hoardPlayer || xrState.playerPos;
+  function dampTowardPlayer(v) {
+    if (!_tp) return v;
+    var tx = _tp.x - pos.x, tz = _tp.z - pos.z;
+    var tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+    var comp = v.x * tx + v.z * tz;
+    if (comp > 0) { v.x -= tx * comp * 0.85; v.z -= tz * comp * 0.85; }
+    return v;
+  }
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
     if (!u.active || u.portalId >= 0 || u.state === "attract") continue;
@@ -4892,21 +4903,23 @@ function explode(pos, radius) {
     var inv = 1 / (d || 0.05);
     var push = (2.34 * fall + 0.63) / TYPES[u.type].mass;
     if (shielded) push *= 0.45;
-    launchUnit(u, dx * inv * push, 1.35 * fall + 0.50, dz * inv * push);
+    var _lv = dampTowardPlayer({ x: dx * inv * push, z: dz * inv * push });
+    launchUnit(u, _lv.x, 1.35 * fall + 0.50, _lv.z);
   }
   // loose gold gets scattered (risk: toward a portal!)
   for (var j = 0; j < gold.length; j++) {
     var g = gold[j];
-    if (g.state !== "loose" && g.state !== "hoard") continue;
+    if (g.state !== "loose") continue;   // hoard gold anchored (v3.10)
     var gx = g.x - pos.x, gz = g.z - pos.z;
     var gd = Math.hypot(gx, gz);
     if (gd > R) continue;
-    if (g.state === "hoard" && gd > R * 0.55) continue;   // hoard mostly stays put
     var gfall = clamp(1 - gd / R, 0.15, 1);
-    if (g.state === "hoard") { g.state = "loose"; g.claimedBy = -1; }
     var ginv = 1 / (gd || 0.05);
-    g.vx += gx * ginv * 1.22 * gfall + rand(-0.135, 0.135);
-    g.vz += gz * ginv * 1.22 * gfall + rand(-0.135, 0.135);
+    var _gv = dampTowardPlayer({
+      x: gx * ginv * 1.22 * gfall + rand(-0.135, 0.135),
+      z: gz * ginv * 1.22 * gfall + rand(-0.135, 0.135) });
+    g.vx += _gv.x;
+    g.vz += _gv.z;
     g.vy = Math.max(g.vy, 0.95 * gfall);
     g.y += 0.02;
   }

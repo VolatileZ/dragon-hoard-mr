@@ -5,6 +5,11 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.10 — 2026-12-27 6:24 PM ET
+
+- Own fireball blast damps 85% of velocity toward the player
+  (units + loose gold); hoard gold no longer scatters.
+
 ## v3.9 — 2026-12-27 6:04 PM ET
 
 - Unit separation steering: soft push within per-unit radius
