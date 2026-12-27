@@ -185,9 +185,6 @@ coordinates normally don't overlap the active room).
 - `portal-diorama` — original mono experiment off v0. Superseded by
   the v1.7 stereo port on main (branch code was a hint, not merged).
 
-## Future ideas discussed (not committed)
+## Future ideas
 
-- Mesh as source of truth + steering; verticality later (climbing,
-  jumping down, cat tube as terrain).
-- Scorch/ash marks and burning deaths.
-- Death presentation rethink (see above).
+See IDEAS_TODO.md (parking lot; nothing there is committed).

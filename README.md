@@ -16,6 +16,7 @@ page — embedded/iframe versions can't start mixed reality.)
   play — stop carriers early.
 
 Docs: [GAME_DESIGN.md](GAME_DESIGN.md) (current design),
-[CHANGELOG.md](CHANGELOG.md), [DEVELOPMENT.md](DEVELOPMENT.md)
+[CHANGELOG.md](CHANGELOG.md), [IDEAS_TODO.md](IDEAS_TODO.md),
+[DEVELOPMENT.md](DEVELOPMENT.md)
 (working agreements). Single self-contained `index.html`, no build
 step, synthesized audio, no assets.
