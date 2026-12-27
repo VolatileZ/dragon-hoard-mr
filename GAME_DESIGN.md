@@ -1,7 +1,8 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v2.2: menu hover ring + 20% larger
-menu/version/metrics plates; white-mesh classification fix). This file describes the game as it
+Last updated: 2026-12-27 (v2.2 live on main, pushed as cf02f6e:
+menu hover ring + 20% larger menu/version/metrics plates;
+white-mesh classification fix). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
