@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.6 — 2026-12-27 2:48 AM ET (prepared locally, not pushed)
+## v2.6 — 2026-12-27 2:48 AM ET (e68390d)
 
 - Revert of v2.5: geometry-settle wait removed, back to v2.4
   placement timing. Michael's headset test: candidate verdicts
