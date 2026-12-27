@@ -5,6 +5,13 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.6 — 2026-12-27 2:19 PM ET
+
+- Controls split: trigger = rapid flame (6/s while held);
+  squeeze/grip = charged fireball, 1/4 size growing to full over
+  3s, cost 20 growing to 40 drained during the hold. Preview and
+  breath bar reflect growth/drain. Blast visual is a floor dome.
+
 ## v3.5 — 2026-12-27 2:05 PM ET
 
 - Portal candidates hard-rejected unless both diameter endpoints
