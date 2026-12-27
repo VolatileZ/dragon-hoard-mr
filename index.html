@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.4";
-var BUILD_TIMESTAMP = "2026-12-27 2:33 AM ET";
+var BUILD_VERSION = "v2.5";
+var BUILD_TIMESTAMP = "2026-12-27 2:45 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1599,6 +1599,11 @@ function debugLines() {
         fmtM(whiteRec.aabb.maxZ - whiteRec.aabb.minZ) + "×" +
         fmtM(whiteRec.aabb.maxY - whiteRec.aabb.minY) + "m"
       : "white mesh: none identified");
+    lines.push("geometry: last change " +
+      ((performance.now() - xrState.lastGeometryChangeMs) / 1000).toFixed(1) +
+      "s ago" + (xrState.placedAtMs
+        ? ", placed " + ((xrState.placedAtMs - xrState.startedAtMs) / 1000).toFixed(1) + "s in"
+        : ", not placed yet"));
     if (room.captureRequested) lines.push("room capture: requested (Space Setup)");
   }
   if (room.floorBounds) {
@@ -5163,6 +5168,7 @@ var xrState = {
   supported: false, session: null, layoutPlaced: false,
   planesSeen: 0, meshesSeen: 0, floorFound: false, furnitureFound: 0,
   mappingNote: "", startedAtMs: 0, playerPos: null, fwd: null,
+  lastGeometryChangeMs: 0, placedAtMs: 0,
   hudWallDist: 0, hudAnchoredToGeometry: false, hudWidth: 0, hudClear: false
 };
 function setXrStatus(msg) { xrStatusEl.textContent = msg; }
@@ -5321,6 +5327,8 @@ function onXRStarted() {
   xrState.planesSeen = 0; xrState.meshesSeen = 0;
   xrState.floorFound = false; xrState.furnitureFound = 0;
   xrState.startedAtMs = performance.now();
+  xrState.lastGeometryChangeMs = xrState.startedAtMs;
+  xrState.placedAtMs = 0;
   xrState.playerPos = null; xrState.fwd = null;
   xrFramesWaited = 0;
   clearRoomRecords();
@@ -6022,6 +6030,7 @@ function placeXRLayout(force) {
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
   positionHudOnWall(pos, fwd);
   xrState.layoutPlaced = true;
+  xrState.placedAtMs = performance.now();
   if (room.source === "waiting") {
     room.source = "fallback";
     room.note = "no room geometry received; pose-based layout (floor only). " +
@@ -6029,7 +6038,11 @@ function placeXRLayout(force) {
   } else {
     room.note = "layout sized to room: depth " + fmtM(placed.depth) +
       "m, width " + fmtM(placed.width) + "m ahead; hoard " +
-      fmtM(placed.hoardDist) + "m ahead" + (placed.onTable ? " on a table." : " on the floor.");
+      fmtM(placed.hoardDist) + "m ahead" + (placed.onTable ? " on a table." : " on the floor.") +
+      " Placed " + ((xrState.placedAtMs - xrState.startedAtMs) / 1000).toFixed(1) +
+      "s in, geometry quiet " +
+      Math.max(0, (xrState.placedAtMs - xrState.lastGeometryChangeMs) / 1000).toFixed(1) +
+      "s, " + layout.obstacles.length + " furniture colliders.";
   }
   rebuildDebugStatic();
   if (debugOn) drawDebugPanel();
@@ -6289,6 +6302,7 @@ function processRoomMapping(frame) {
     room.geometryAtMs = performance.now();
   }
   var now = performance.now();
+  if (changed) xrState.lastGeometryChangeMs = now;
   if (changed && now - room.lastRebuildMs > 200) {
     room.lastRebuildMs = now;
     rebuildRoomModel();
@@ -6709,11 +6723,20 @@ function animate(nowMs, frame) {
       var poseReady = cp.lengthSq() > 0.01 || xrFramesWaited > 90;
       // Prefer placing against the real floor outline AND the wall
       // segments (which trace the closet even when the outline spans
-      // it) over placing early against partial geometry
-      if (poseReady && hasFloor && waitedMs > 1000 &&
+      // it) over placing early against partial geometry. Furniture
+      // is critical to portal/hoard placement, so also wait for
+      // geometry to SETTLE: no plane/mesh changes for 1s. Placing
+      // against a still-streaming room made candidate verdicts flip
+      // green/orange across reloads (Michael, v2.4). Timeout at 8s
+      // so a constantly-refining scan cannot stall the game;
+      // trigger still skips the wait entirely.
+      var settledMs = performance.now() - xrState.lastGeometryChangeMs;
+      var geometrySettled = settledMs > 1000 || waitedMs > 8000;
+      if (poseReady && hasFloor && waitedMs > 1000 && geometrySettled &&
           (layout.wallSegments.length > 0 || waitedMs > 3000)) {
         placeXRLayout(false);
-      } else if (poseReady && hasGeometry && waitedMs > 4000) {
+      } else if (poseReady && hasGeometry && waitedMs > 4000 &&
+                 geometrySettled) {
         placeXRLayout(false);
       } else if (poseReady && !hasGeometry && waitedMs > 3500 &&
                  !room.captureRequested && xrState.session &&

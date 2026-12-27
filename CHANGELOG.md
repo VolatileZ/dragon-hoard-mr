@@ -5,6 +5,16 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.5 — 2026-12-27 2:45 AM ET (prepared locally, not pushed)
+
+- Placement waits for geometry to settle: layout (hoard/portals)
+  is placed only after plane/mesh changes have been quiet for
+  1s (8s timeout; trigger still skips). Placing against a
+  still-streaming room made portal candidate verdicts flip
+  green/orange across reloads; furniture is critical to
+  placement. Log panel shows last-geometry-change age and
+  placement time; room note records settle time + collider count.
+
 ## v2.4 — 2026-12-27 2:33 AM ET (1dc5635)
 
 - Debug > Portal candidates toggle (default off): every portal
