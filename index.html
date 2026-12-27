@@ -768,15 +768,22 @@ function segSegIntersect(ax, az, bx, bz, cx, cz, dx, dz) {
    furniture faces constantly). Furniture still collides via
    obstacles/collideCircleWithRoom; it just cannot veto placement. */
 function isHardWallSegment(w) {
+  // BARRIER test (occlusion/connectivity): closet front reported as
+  // door/other must veto closet placement. Portal SUPPORT is the
+  // stricter dhPortalAllowedSegment below.
   var l = (w.label || "").toLowerCase();
-  if (l !== "" && l !== "wall") return false;
-  if ((w.maxY - w.minY) < 1.25) return false;
-  if (w.maxY < layout.floorY + 1.25) return false;
+  if (l !== "" && l !== "wall" && l !== "door" && l !== "window" &&
+      l !== "other") return false;
+  if (w.minY > layout.floorY + 0.60) return false;  // above dome band
+  if (w.maxY < layout.floorY + 0.55) return false;  // below dome band
+  if ((w.maxY - w.minY) < 0.5) return false;
   return true;
 }
 function dhPortalAllowedSegment(w) {
-  if (!isHardWallSegment(w)) return false;
-  if (w.label === "door" || w.label === "window") return false;
+  var l = (w.label || "").toLowerCase();
+  if (l !== "" && l !== "wall") return false;   // support: real walls only
+  if ((w.maxY - w.minY) < 1.25) return false;
+  if (w.maxY < layout.floorY + 1.25) return false;
   if (w.minY > layout.floorY + 0.30 || w.maxY < layout.floorY + 0.60) return false;
   if (Math.hypot(w.bx - w.ax, w.bz - w.az) < 0.95) return false;
   return true;
@@ -4589,6 +4596,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         else {
           inx = -(ez / len) * signs[signI]; inz = (ex / len) * signs[signI];
         }
+        if (endDist < R * 0.72) { dhSnap.rejFootprint++; continue; }
         dhSnap.tested++;
         // dome must open generally toward the player, not into a wall
         if (inx * (playerPos.x - px) + inz * (playerPos.z - pz) < -0.25) {
@@ -4989,6 +4997,10 @@ function computeRoomLayout(pos, fwd) {
   var centerAhead = centerLen > 0.4 &&
     (toCenterX * fwd.x + toCenterZ * fwd.z) / centerLen > 0.25;
   var hoardT = centerAhead ? 0.60 : null; // 40% from center toward player
+  if (centerAhead) {
+    var wantD = clamp(centerLen * hoardT, 0.65, 1.60);
+    hoardT = wantD / centerLen;
+  }
   var hoard = centerAhead
     ? new THREE.Vector3(pos.x + toCenterX * hoardT, layout.floorY,
                         pos.z + toCenterZ * hoardT)
@@ -5382,12 +5394,20 @@ function maybeReplaceLayout() {
    polygon, wall segments and furniture colliders the game honors. */
 var occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true,
   side: THREE.DoubleSide });
+function dhNormalizeLabel(label) {
+  var l = (label || "").toLowerCase().replace(/[\s-]+/g, "_");
+  var alias = { wall_face: "wall", invisible_wall_face: "wall",
+    inner_wall_face: "wall", door_frame: "door", window_frame: "window",
+    wall_art: "other", table: "desk" };
+  return alias[l] || l;
+}
 function planeKind(label, orientation, centerY) {
-  var l = (label || "").toLowerCase();
+  var l = dhNormalizeLabel(label);
   if (l === "floor") return "floor";
   if (l === "ceiling") return "ceiling";
   if (l === "wall" || l === "door" || l === "window") return "wall";
-  if (l) return "furniture";   // couch/desk/storage/... box faces, any orientation
+  if (l === "other" && orientation === "vertical") return "wall"; // barrier
+  if (l) return "furniture";
   if (orientation === "vertical") return "wall";
   if (orientation === "horizontal") {
     if (centerY < 0.14) return "floor";
@@ -5409,7 +5429,7 @@ function processRoomMapping(frame) {
         seenPlanes.add(plane);
         var pose = frame.getPose(plane.planeSpace, refSpace);
         if (!pose || !plane.polygon || plane.polygon.length < 3) return;
-        var label = (plane.semanticLabel || "").toLowerCase();
+        var label = dhNormalizeLabel(plane.semanticLabel || "");
         var rec = room.planeRecords.get(plane);
         var pm = pose.transform.matrix;
         var poseMoved = !rec ||
@@ -5452,11 +5472,15 @@ function processRoomMapping(frame) {
         rec.pm = Array.prototype.slice.call(pm);
         rec.lastChanged = plane.lastChangedTime;
         var dhH = rec.aabb.maxY - rec.aabb.minY;
-        var dhExtent = Math.max(rec.aabb.maxX - rec.aabb.minX,
-                                rec.aabb.maxZ - rec.aabb.minZ);
+        var dhExtent = 0;
+        for (var pi3 = 0; pi3 < pts.length; pi3++)
+          for (var pj3 = pi3 + 1; pj3 < pts.length; pj3++)
+            dhExtent = Math.max(dhExtent, Math.hypot(
+              pts[pi3].x - pts[pj3].x, pts[pi3].z - pts[pj3].z));
         rec.portalOk = rec.kind === "wall" &&
           (label === "wall" || label === "") && dhH >= 1.25 &&
-          rec.aabb.maxY >= layout.floorY + 1.25 && dhExtent >= 0.95;
+          rec.aabb.maxY >= layout.floorY + 1.25 && dhExtent >= 0.95 &&
+          rec.aabb.minY <= layout.floorY + 0.30;
         rec.overlay = debugPolygonOverlay(pts,
           labelColor(label, orientation), rec.portalOk);
         var dhSurfLabel = dhLabelSprite(
@@ -5498,7 +5522,7 @@ function processRoomMapping(frame) {
         seenMeshes.add(mesh);
         var pose = frame.getPose(mesh.meshSpace, refSpace);
         if (!pose || !mesh.vertices || !mesh.indices) return;
-        var label = (mesh.semanticLabel || "").toLowerCase();
+        var label = dhNormalizeLabel(mesh.semanticLabel || "");
         var rec = room.meshRecords.get(mesh);
         var meshMoved = rec && (rec.px === undefined ||
           Math.abs(rec.px - pose.transform.position.x) > 0.02 ||
