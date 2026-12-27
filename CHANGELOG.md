@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.11 — 2026-12-27 11:06 AM ET
+## v2.11 — 2026-12-27 11:06 AM ET (fa51981)
 
 - Small-on-top merge guard: centroid containment no longer merges
   when the smaller footprint is <25% of the larger's area and
