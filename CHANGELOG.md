@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.12 — 2026-12-27 11:15 AM ET
+## v2.12 — 2026-12-27 11:15 AM ET (fcdde25)
 
 - Revert of v2.11 (small-on-top merge guard + Reset room model):
   headset test showed desk body no longer merging (missing
