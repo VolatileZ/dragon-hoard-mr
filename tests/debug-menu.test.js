@@ -325,6 +325,15 @@ check("tall furniture not filtered/classified ceiling (v2.10 shelf)", () => {
   assert(html.includes("(e.top - (e.bottom || 0)) * 100"));
 });
 
+check("loading plate + ready state + labels on game toggle (v2.13)", () => {
+  assert(html.includes("function updateLoadingPlate"));
+  assert(html.includes('G.mode = "ready"'));
+  assert(html.includes("Press trigger to start"));
+  assert(!html.includes("debugStaticGroup.add(spr)"));
+  assert(html.includes("debugGameGroup.add(spr)"));
+  assert(html.includes("goldNuggets.visible = false"));
+});
+
 check("build label is a v<major>.<minor> version", () => {
   assert(/var BUILD_VERSION = "v\d+\.\d+";/.test(html));
 });

@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.12";
-var BUILD_TIMESTAMP = "2026-12-27 11:15 AM ET";
+var BUILD_VERSION = "v2.13";
+var BUILD_TIMESTAMP = "2026-12-27 11:25 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1575,7 +1575,7 @@ function addObjectDebugLabels() {
          (e.parts.length === 1 ? "" : "s")],
       true);
     spr.position.set(e.cx, layout.floorY + e.top + 0.20, e.cz);
-    debugStaticGroup.add(spr);
+    debugGameGroup.add(spr);
   });
   // Records that did NOT become colliders: red label with reason
   room.meshRecords.forEach(function (rec) {
@@ -1591,7 +1591,7 @@ function addObjectDebugLabels() {
       rec.derivation === "COLLIDER");
     spr.position.set((rec.aabb.minX + rec.aabb.maxX) / 2,
       rec.aabb.maxY + 0.20, (rec.aabb.minZ + rec.aabb.maxZ) / 2);
-    debugStaticGroup.add(spr);
+    debugGameGroup.add(spr);
   });
   room.planeRecords.forEach(function (rec) {
     if (!rec.aabb || !rec.center) return;
@@ -1605,7 +1605,7 @@ function addObjectDebugLabels() {
       [l + " [plane]", sizeCm(rec.aabb), rec.derivation || "?"],
       rec.derivation === "COLLIDER");
     spr.position.set(rec.center.x, rec.aabb.maxY + 0.20, rec.center.z);
-    debugStaticGroup.add(spr);
+    debugGameGroup.add(spr);
   });
 }
 function rebuildDebugStatic() {
@@ -2339,6 +2339,66 @@ var hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 160 / 512),
 hudMesh.renderOrder = 15; hudMesh.visible = false; hudMesh.frustumCulled = false;
 scene.add(hudMesh);
 var hudSprite = hudMesh;   // legacy alias: visibility toggles use this name
+/* Loading / press-to-start plate (v2.13): head-locked, shown in XR
+   while room geometry collects, then prompts for trigger. */
+var loadingCanvas = document.createElement("canvas");
+loadingCanvas.width = 720; loadingCanvas.height = 300;
+var loadingTex = new THREE.CanvasTexture(loadingCanvas);
+var loadingPlate = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.72, 0.30),
+  new THREE.MeshBasicMaterial({ map: loadingTex, transparent: true,
+    depthTest: false, depthWrite: false }));
+loadingPlate.renderOrder = 999;
+loadingPlate.visible = false;
+loadingPlate.frustumCulled = false;
+scene.add(loadingPlate);
+var loadingPlateState = "";
+function drawLoadingPlate(state, time) {
+  var g = loadingCanvas.getContext("2d");
+  g.clearRect(0, 0, 720, 300);
+  g.fillStyle = "rgba(8,26,34,0.88)";
+  g.beginPath(); g.roundRect(6, 6, 708, 288, 28); g.fill();
+  g.strokeStyle = "rgba(94,220,255,0.9)"; g.lineWidth = 4; g.stroke();
+  g.fillStyle = "#e8faff"; g.textAlign = "center"; g.textBaseline = "middle";
+  if (state === "ready") {
+    g.font = "bold 54px sans-serif";
+    g.fillText("Press trigger to start", 360, 150);
+  } else {
+    g.font = "bold 58px sans-serif";
+    var dots = ".".repeat(1 + Math.floor(time * 2) % 3);
+    g.fillText("Loading" + dots, 360, 105);
+    // spinner arc: proof of life, not frozen
+    g.strokeStyle = "rgba(94,220,255,0.25)"; g.lineWidth = 10;
+    g.beginPath(); g.arc(360, 205, 34, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = "#5edcff";
+    var a0 = time * 4;
+    g.beginPath(); g.arc(360, 205, 34, a0, a0 + Math.PI * 1.2); g.stroke();
+    g.font = "30px sans-serif"; g.fillStyle = "#9fd8e8";
+    g.fillText("reading your room…", 360, 268);
+  }
+  loadingTex.needsUpdate = true;
+}
+function hideLoadingPlate() {
+  loadingPlate.visible = false;
+  loadingPlateState = "";
+}
+function updateLoadingPlate(time) {
+  if (!G.inXR || G.mode === "playing" || G.mode === "over" ||
+      G.mode === "paused") { hideLoadingPlate(); return; }
+  var state = xrState.layoutPlaced ? "ready" : "loading";
+  loadingPlate.visible = true;
+  if (state !== loadingPlateState || state === "loading") {
+    drawLoadingPlate(state, time);
+    loadingPlateState = state;
+  }
+  var cam = renderer.xr.getCamera();
+  var cp = new THREE.Vector3(), cq = new THREE.Quaternion();
+  cam.getWorldPosition(cp); cam.getWorldQuaternion(cq);
+  var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cq);
+  loadingPlate.position.copy(cp).addScaledVector(fwd, 1.25);
+  loadingPlate.quaternion.copy(cq);
+}
+
 /* MR end-of-game summary: same title/score/text as the DOM end card,
    on a panel in the middle of the room facing the player (DOM is not
    visible in XR, so previously the game just silently stopped). */
@@ -3239,6 +3299,9 @@ var goldCoins = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.036, 0.036,
     emissive: 0x6b4400, emissiveIntensity: 0.6 }), CFG.goldCount);
 goldCoins.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 goldCoins.frustumCulled = false; scene.add(goldCoins);
+// All pieces init stacked at the origin; hide until layout/start
+// so no stray piece shows during XR loading (Michael, v2.12).
+goldNuggets.visible = false; goldCoins.visible = false;
 
 var gold = [];
 for (var gi = 0; gi < CFG.goldCount; gi++) {
@@ -3945,6 +4008,8 @@ function startWave(wave) {
   hudDirty = true; updateHudDom();
 }
 function startGame() {
+  goldNuggets.visible = true; goldCoins.visible = true;
+  hideLoadingPlate();
   endPanel.visible = false;
   for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
   for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
@@ -5083,7 +5148,7 @@ for (var ci = 0; ci < 2; ci++) {
         return;
       }
       if (G.inXR && !xrState.layoutPlaced) { placeXRLayout(true); return; }
-      if (G.mode === "menu") { startGame(); return; }
+      if (G.mode === "menu" || G.mode === "ready") { startGame(); return; }
       if (G.mode === "over") {
         if (G.time - (G.endedAt || 0) > 1.5) startGame();
         return;
@@ -5473,6 +5538,8 @@ function clearRoomRecords() {
 function onXRStarted() {
   G.inXR = true;
   xrState.layoutPlaced = false;
+  G.mode = "loading";
+  goldNuggets.visible = false; goldCoins.visible = false;
   xrState.planesSeen = 0; xrState.meshesSeen = 0;
   xrState.floorFound = false; xrState.furnitureFound = 0;
   xrState.startedAtMs = performance.now();
@@ -6204,8 +6271,10 @@ function placeXRLayout(force) {
   }
   rebuildDebugStatic();
   if (debugOn) drawDebugPanel();
+  // Gold + portals load in now; game waits for trigger press.
   resetGold(); recountGold();
-  startGame();
+  goldNuggets.visible = true; goldCoins.visible = true;
+  G.mode = "ready";
 }
 /* Geometry can arrive/refine after placement (room capture, late
    planes). Early in the session, re-place if the hoard/portals ended
@@ -7085,6 +7154,7 @@ function animate(nowMs, frame) {
     }
 
     if (G.inXR && frame) processRoomMapping(frame);
+    updateLoadingPlate(G.time);
     if (G.inXR && !xrState.layoutPlaced) {
       // Give plane/mesh detection a moment to report the room before
       // placing the hoard/portals, so placement honors real walls and

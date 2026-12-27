@@ -5,6 +5,17 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.13 — 2026-12-27 11:25 AM ET
+
+- Loading screen: head-locked "Loading…" plate with spinner while
+  room geometry collects; gold pile + portals load in at
+  placement, then "Press trigger to start" (new ready mode)
+  instead of auto-starting.
+- Stray gold during loading fixed: all pieces init stacked at the
+  origin and showed as one piece; gold hidden until placement.
+- Object debug labels moved from Room geometry toggle to Game
+  objects toggle (room geometry on by default was too crowded).
+
 ## v2.12 — 2026-12-27 11:15 AM ET (fcdde25)
 
 - Revert of v2.11 (small-on-top merge guard + Reset room model):
