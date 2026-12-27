@@ -772,6 +772,13 @@ function isHardWallSegment(w) {
   if (w.maxY < layout.floorY + 1.25) return false;
   return true;
 }
+function dhPortalAllowedSegment(w) {
+  if (!isHardWallSegment(w)) return false;
+  if (w.label === "door" || w.label === "window") return false;
+  if (w.minY > layout.floorY + 0.30 || w.maxY < layout.floorY + 0.60) return false;
+  if (Math.hypot(w.bx - w.ax, w.bz - w.az) < 0.95) return false;
+  return true;
+}
 function hardWallCount() {
   var n = 0;
   for (var i = 0; i < layout.wallSegments.length; i++)
@@ -1155,7 +1162,7 @@ function debugLine(points, color, opacity, loop) {
   line.renderOrder = 22; line.frustumCulled = false;
   return line;
 }
-function debugPolygonOverlay(pts, color) {
+function debugPolygonOverlay(pts, color, portalOk) {
   var grp = new THREE.Group();
   if (pts.length >= 3) {
     var verts = polygonTriangles(pts);
@@ -1167,7 +1174,11 @@ function debugPolygonOverlay(pts, color) {
     fill.renderOrder = 20; fill.frustumCulled = false;
     grp.add(fill);
   }
-  grp.add(debugLine(pts, color, 1, true));
+  grp.add(debugLine(pts, portalOk ? 0x2eff7a : color, 1, true));
+  if (portalOk) {
+    var inset = pts.map(function (pt) { return pt.clone(); });
+    grp.add(debugLine(inset, 0x2eff7a, 0.55, true));
+  }
   return grp;
 }
 function debugBoxOverlay(o) {
@@ -1386,7 +1397,8 @@ function debugLines() {
   lines.push("walls: " + layout.wallSegments.length + " segments (" +
     hardWallCount() + " hard, " +
     (layout.wallSegments.length - hardWallCount()) + " furniture/door/window)");
-  lines.push("portal placement: WALLS-ONLY (floor outline + hard walls; " +
+  lines.push("portal surfaces: " + (layout.portalSurface ? layout.portalSurface.join(" / ") : "?") + " (PORTAL OK walls only)");
+  lines.push("portal placement: WALLS-ONLY (wall-backed outline + hard walls; " +
     "mesh colliders excluded)");
   var meshCols = layout.obstacles.filter(function (o) { return o.source === "mesh"; }).length;
   var planeCols = layout.obstacles.filter(function (o) { return o.source === "plane"; }).length;
@@ -1443,7 +1455,7 @@ function debugLines() {
   if (room.note) lines.push(room.note);
   lines.push("legend: green=floor orange=hard wall grey=furniture face");
   lines.push("magenta=couch/chair yellow=door/window");
-  lines.push("blue=room mesh red/yellow=mesh collider (not portals) teal=plane collider");
+  lines.push("surfaces labeled; green PORTAL OK = portal-allowed wall, others no; white mesh hidden");
   if (typeof G !== "undefined" && G.inXR) {
     lines.push("toggle: point at button + trigger, or squeeze");
   }
@@ -1726,9 +1738,10 @@ function dhUpdate(dt, frameEmaMs) {
   dhBeacons.center.position.set(layout.center.x, fy, layout.center.z);
   var playerPos = null;
   if (inXR) {
-    renderer.xr.getCamera().getWorldPosition(_dhCamPos);
+    dhRefreshCanonicalPlayer();
+    _dhCamPos.copy(xrState.playerPos);
     renderer.xr.getCamera().getWorldQuaternion(_dhCamQuat);
-    playerPos = _dhCamPos;
+    playerPos = xrState.playerPos;   // canonical: same as placement
   } else {
     _dhCamPos.copy(camera.position);
     _dhCamQuat.copy(camera.quaternion);
@@ -4429,20 +4442,34 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   var edges = [];
   var i, w;
   var hasPoly = layout.floorPoly && layout.floorPoly.length >= 3;
+  var allowedWalls = layout.wallSegments.filter(dhPortalAllowedSegment);
+  function wallBacked(ax, az, bx, bz) {
+    // outline edge is portal-allowed only if a hard wall segment lies
+    // along it (collinear, within 15cm). Bare outline edges can trace
+    // furniture/diagonals/closet interiors — those gave the angled
+    // furniture portal. No allowed walls at all -> outline fallback.
+    if (!allowedWalls.length) return true;
+    var mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    for (var k = 0; k < allowedWalls.length; k++) {
+      var ww = allowedWalls[k];
+      if (distToSegment(mx, mz, ww.ax, ww.az, ww.bx, ww.bz).d < 0.15) return true;
+    }
+    return false;
+  }
   if (hasPoly) {
     for (i = 0; i < layout.floorPoly.length; i++) {
       var a = layout.floorPoly[i], b = layout.floorPoly[(i + 1) % layout.floorPoly.length];
+      if (Math.hypot(b.x - a.x, b.z - a.z) < 0.95) continue;
+      if (!wallBacked(a.x, a.z, b.x, b.z)) continue;
       var n = edgeInwardNormal(a.x, a.z, b.x, b.z, layout.floorPoly);
-      edges.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, inx: n.x, inz: n.z, src: 0 });
+      edges.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, inx: n.x, inz: n.z,
+                   src: 0, surface: "wall-outline" });
     }
   }
-  for (i = 0; i < layout.wallSegments.length; i++) {
-    w = layout.wallSegments[i];
-    if (!isHardWallSegment(w)) continue;   // walls-only: no furniture faces
-    if (w.label === "door" || w.label === "window") continue;
-    if (w.minY > layout.floorY + 0.30 || w.maxY < layout.floorY + 0.60) continue;
-    if (Math.hypot(w.bx - w.ax, w.bz - w.az) < 0.65) continue;
-    edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, inx: 0, inz: 0, src: 0.05 });
+  for (i = 0; i < allowedWalls.length; i++) {
+    w = allowedWalls[i];
+    edges.push({ ax: w.ax, az: w.az, bx: w.bx, bz: w.bz, inx: 0, inz: 0,
+                 src: 0.05, surface: "wall:" + (w.label || "unlabeled") });
   }
   dhSnap.edges = edges.length;
   if (!edges.length) {
@@ -4453,7 +4480,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
           " walls=" + layout.wallSegments.length + ") desired=" + dhVec(desired));
     var fbDir = new THREE.Vector3(hoard.x - desired.x, 0, hoard.z - desired.z);
     if (fbDir.lengthSq() < 0.0001) fbDir.set(0, 0, 1);
-    return { pos: desired.clone(), dir: fbDir.normalize() };
+    return { pos: desired.clone(), dir: fbDir.normalize(), surface: "no-edges" };
   }
   var R = CFG.portalRadius;
   var desiredPlayerDist = Math.hypot(desired.x - playerPos.x, desired.z - playerPos.z);
@@ -4468,7 +4495,12 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
       var t = sIdx / steps;
       var px = ed.ax + ex * t, pz = ed.az + ez * t;
       var endDist = Math.min(t, 1 - t) * len;   // distance to nearest corner
-      var signs = ed.src === 0 ? [1] : [1, -1];
+      var signs = ed.src === 0 ? [1] : [1, -1].filter(function (sg) {
+          var nx2 = -(ez / len) * sg, nz2 = (ex / len) * sg;
+          var qx = px + nx2 * 0.30, qz = pz + nz2 * 0.30;
+          if (hasPoly && !pointInPoly(qx, qz, layout.floorPoly)) return false;
+          return nx2 * (playerPos.x - px) + nz2 * (playerPos.z - pz) > -0.10;
+        });
       for (var signI = 0; signI < signs.length; signI++) {
         var inx, inz;
         if (ed.src === 0) { inx = ed.inx; inz = ed.inz; }
@@ -4525,7 +4557,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
           bestScore = effScore;
           best = {
             pos: new THREE.Vector3(px + inx * 0.04, layout.floorY, pz + inz * 0.04),
-            dir: new THREE.Vector3(inx, 0, inz)
+            dir: new THREE.Vector3(inx, 0, inz), surface: ed.surface
           };
         }
       }
@@ -4587,99 +4619,12 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
       searchBest.z.toFixed(2) + ")";
     dhLog("FALLBACK snap: interior-search portal at " + DH.lastSnap);
     return { pos: new THREE.Vector3(searchBest.x, layout.floorY, searchBest.z),
-             dir: new THREE.Vector3(searchBest.dx, 0, searchBest.dz) };
+             dir: new THREE.Vector3(searchBest.dx, 0, searchBest.dz),
+             surface: "interior-search" };
   }
-  /* Relaxed tiers: strict tests vetoed everything (real-room geometry
-     is messier than the tests assume). A portal INSIDE the outline
-     with a scored violation beats an emergency portal outside the
-     room every time. Footprint-inside stays mandatory here. */
-  var relaxBest = null, relaxScore = 1e9, relaxInfo = "";
-  for (var re = 0; re < edges.length; re++) {
-    var red = edges[re];
-    var rex = red.bx - red.ax, rez = red.bz - red.az;
-    var rlen = Math.hypot(rex, rez);
-    if (rlen < 0.05) continue;
-    var rsteps = Math.max(1, Math.round(rlen / 0.09));
-    for (var rs = 0; rs <= rsteps; rs++) {
-      var rt = rs / rsteps;
-      var rpx = red.ax + rex * rt, rpz = red.az + rez * rt;
-      var rsigns = red.src === 0 ? [1] : [1, -1];
-      for (var rsi = 0; rsi < rsigns.length; rsi++) {
-        var rinx, rinz;
-        if (red.src === 0) { rinx = red.inx; rinz = red.inz; }
-        else { rinx = -(rez / rlen) * rsigns[rsi]; rinz = (rex / rlen) * rsigns[rsi]; }
-        if (!portalFootprintClear(rpx, rpz, rinx, rinz)) continue;
-        var rdet = portalWallViolationDetail(rpx, rpz, rinx, rinz, hoard, playerPos);
-        var rRoute = portalRouteClear(rpx, rpz, rinx, rinz, hoard, playerPos);
-        var rFace = rinx * (playerPos.x - rpx) + rinz * (playerPos.z - rpz);
-        var rScore = Math.hypot(rpx - desired.x, rpz - desired.z) +
-          rdet.total * 1.6 + (rRoute ? 0 : 1.2) +
-          Math.max(0, -rFace) * 1.5 + red.src;
-        if (otherPortal) {
-          var rdO = Math.hypot(rpx - otherPortal.x, rpz - otherPortal.z);
-          if (rdO < 1.4) rScore += (1.4 - rdO) * 3;
-        }
-        if (rScore < relaxScore) {
-          relaxScore = rScore;
-          relaxBest = { pos: new THREE.Vector3(rpx + rinx * 0.04, layout.floorY,
-                                               rpz + rinz * 0.04),
-                        dir: new THREE.Vector3(rinx, 0, rinz) };
-          relaxInfo = "wallViol sight/route/slice=" + rdet.sight + "/" +
-            rdet.route + "/" + rdet.slice + " routeClear=" + rRoute;
-        }
-      }
-    }
-  }
-  if (relaxBest) {
-    dhSnap.tier = "relaxed-boundary";
-    DH.stats.fallbackCount++; DH.fallbackFired = true;
-    DH.lastSnap = "relaxed-boundary -> " + dhVec(relaxBest.pos) + " " + relaxInfo;
-    dhLog("FALLBACK snap: RELAXED boundary portal at " + DH.lastSnap);
-    return relaxBest;
-  }
-  if (hasPoly) {
-    // relaxed interior: grid the whole outline, footprint mandatory
-    var gMinX = 1e9, gMaxX = -1e9, gMinZ = 1e9, gMaxZ = -1e9;
-    for (var gi2 = 0; gi2 < layout.floorPoly.length; gi2++) {
-      gMinX = Math.min(gMinX, layout.floorPoly[gi2].x);
-      gMaxX = Math.max(gMaxX, layout.floorPoly[gi2].x);
-      gMinZ = Math.min(gMinZ, layout.floorPoly[gi2].z);
-      gMaxZ = Math.max(gMaxZ, layout.floorPoly[gi2].z);
-    }
-    var gBest = null, gScore = 1e9, gInfo = "";
-    for (var gx2 = gMinX + 0.1; gx2 <= gMaxX - 0.09; gx2 += 0.18) {
-      for (var gz2 = gMinZ + 0.1; gz2 <= gMaxZ - 0.09; gz2 += 0.18) {
-        var gdx = hoard.x - gx2, gdz = hoard.z - gz2;
-        var gdl = Math.hypot(gdx, gdz);
-        if (gdl < 0.9) continue;
-        gdx /= gdl; gdz /= gdl;
-        var gbx = gx2 - gdx * 0.04, gbz = gz2 - gdz * 0.04;
-        if (!portalFootprintClear(gbx, gbz, gdx, gdz)) continue;
-        var gdet = portalWallViolationDetail(gbx, gbz, gdx, gdz, hoard, playerPos);
-        var gRoute = portalRouteClear(gbx, gbz, gdx, gdz, hoard, playerPos);
-        var gs = Math.hypot(gx2 - desired.x, gz2 - desired.z) +
-          gdet.total * 1.6 + (gRoute ? 0 : 1.2);
-        if (otherPortal) {
-          var gdO = Math.hypot(gx2 - otherPortal.x, gz2 - otherPortal.z);
-          if (gdO < 1.4) gs += (1.4 - gdO) * 3;
-        }
-        if (gs < gScore) {
-          gScore = gs;
-          gBest = { pos: new THREE.Vector3(gx2, layout.floorY, gz2),
-                    dir: new THREE.Vector3(gdx, 0, gdz) };
-          gInfo = "wallViol sight/route/slice=" + gdet.sight + "/" +
-            gdet.route + "/" + gdet.slice + " routeClear=" + gRoute;
-        }
-      }
-    }
-    if (gBest) {
-      dhSnap.tier = "relaxed-interior";
-      DH.stats.fallbackCount++; DH.fallbackFired = true;
-      DH.lastSnap = "relaxed-interior -> " + dhVec(gBest.pos) + " " + gInfo;
-      dhLog("FALLBACK snap: RELAXED interior portal at " + DH.lastSnap);
-      return gBest;
-    }
-  }
+  /* NO relaxed tiers: least-bad scoring is what put portals in the
+     closet / angled on furniture when strict tests failed. Strict
+     boundary -> strict interior -> emergency verified-inside only. */
   dhSnap.tier = "last-resort";
   DH.stats.fallbackCount++; DH.fallbackFired = true;
   dhLog("FALLBACK snap: LAST-RESORT (no candidate anywhere) desired=" +
@@ -4693,7 +4638,7 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
   var dir = new THREE.Vector3(hoard.x - c.x, 0, hoard.z - c.z);
   if (dir.lengthSq() < 0.0001) dir.set(0, 0, 1);
   c.y = layout.floorY;
-  return { pos: c, dir: dir.normalize() };
+  return { pos: c, dir: dir.normalize(), surface: "last-resort" };
 }
 
 /* ---- room center + hoard verification ----
@@ -4801,7 +4746,7 @@ function findHoardTable(playerPos, centerSpot, desired) {
         Math.min(w, d) > 1.15) continue;   // center must stay reachable
     var cx = clamp(desired.x, o.minX, o.maxX), cz = clamp(desired.z, o.minZ, o.maxZ);
     var nearD = Math.hypot(desired.x - cx, desired.z - cz);
-    if (nearD > 0.30) continue;                    // pile spot must reach the top
+    if (nearD > 0.45) continue;                    // pile spot must reach the top
     var mx = (o.minX + o.maxX) / 2, mz = (o.minZ + o.maxZ) / 2;
     // table center itself must be in the room, player's side of walls
     // (a table AABB can straddle/behind the closet front)
@@ -4831,18 +4776,36 @@ function computeRoomLayout(pos, fwd) {
      geometry puts portals metres outside the real room — exactly the
      reported failure. Fall back to a pose-based layout around the
      player and restore the geometry afterwards for debug/collision. */
+  /* Player-outside-outline anchor (root cause of hoard-outside +
+     relaxed portals): if the live player stands outside the floor
+     outline (doorway / unscanned strip / outline smaller than the
+     room), EVERY inside spot "crosses a hard wall" from him, so
+     hoard verification found no valid spot and left the hoard
+     outside, and strict portal tests all failed into relaxed tiers
+     (closet / furniture-angle portals). Debug center/line looked
+     right because geometry frame is right; placement inputs were
+     poisoned by the outside start point. Fix: placement anchor =
+     nearest verified-inside point to the live player; all placement
+     math uses the anchor, debug/log show live player AND anchor. */
+  var dhLivePos = pos.clone();
   var dhMisloc = false, dhSavedPoly = null, dhSavedWalls = null, dhSavedBounds = null;
   if (layout.floorPoly && layout.floorPoly.length >= 3 &&
       !pointInPoly(pos.x, pos.z, layout.floorPoly) &&
-      polyEdgeDist(pos.x, pos.z, layout.floorPoly).d > 0.6) {
+      polyEdgeDist(pos.x, pos.z, layout.floorPoly).d > 1.2) {
+    // far outside: geometry frame truly mismatched; pose layout
     dhMisloc = true;
     dhSavedPoly = layout.floorPoly; dhSavedWalls = layout.wallSegments;
     dhSavedBounds = room.floorBounds;
-    dhLog("SANITY: player " + dhVec(pos) + " is " +
-      polyEdgeDist(pos.x, pos.z, layout.floorPoly).d.toFixed(2) +
-      "m OUTSIDE floor outline — geometry frame mismatch; " +
-      "using pose-based layout around player");
+    dhLog("SANITY: player " + dhVec(pos) + " far OUTSIDE outline — pose layout");
     layout.floorPoly = null; layout.wallSegments = []; room.floorBounds = null;
+  } else if (layout.floorPoly && layout.floorPoly.length >= 3 &&
+      !pointInPoly(pos.x, pos.z, layout.floorPoly)) {
+    var dhAnchorPt = interiorPointNear(pos.x, pos.z, layout.floorPoly, 0.35);
+    dhLog("PLAYER OUTSIDE outline live=" + dhVec(dhLivePos) +
+      " edgeDist=" + polyEdgeDist(pos.x, pos.z, layout.floorPoly).d.toFixed(2) +
+      "m -> placement anchor=" + dhVec(dhAnchorPt) +
+      " (hoard/portals computed from anchor, debug line from live)");
+    pos = new THREE.Vector3(dhAnchorPt.x, pos.y, dhAnchorPt.z);
   }
   var right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   var ext = roomExtentAhead(pos, fwd, right);
@@ -4882,7 +4845,7 @@ function computeRoomLayout(pos, fwd) {
   var centerLen = Math.hypot(toCenterX, toCenterZ);
   var centerAhead = centerLen > 0.4 &&
     (toCenterX * fwd.x + toCenterZ * fwd.z) / centerLen > 0.25;
-  var hoardT = centerAhead ? clamp(hoardDist / centerLen, 0.22, 0.82) : null;
+  var hoardT = centerAhead ? 0.60 : null; // 40% from center toward player
   var hoard = centerAhead
     ? new THREE.Vector3(pos.x + toCenterX * hoardT, layout.floorY,
                         pos.z + toCenterZ * hoardT)
@@ -5041,34 +5004,50 @@ function computeRoomLayout(pos, fwd) {
           " hoardCrossWall=" + dhCrossesHardWall(pos.x, pos.z, hoard.x, hoard.z) +
           " portalInside A=" + dhInsideVerdict(pA.x, pA.z) +
           " B=" + dhInsideVerdict(pB.x, pB.z) +
+          " livePlayer=" + dhVec(dhLivePos) + " anchor=" + dhVec(pos) +
+          " portalSurface A=" + (snapA.surface || "?") + " B=" + (snapB.surface || "?") +
           " portalCrossWall A=" + dhCrossesHardWall(pos.x, pos.z, pA.x, pA.z) +
           " B=" + dhCrossesHardWall(pos.x, pos.z, pB.x, pB.z));
   }
-  if (dhMisloc) {
-    layout.floorPoly = dhSavedPoly; layout.wallSegments = dhSavedWalls;
-    room.floorBounds = dhSavedBounds;
-  }
+  if (dhSavedPoly) { layout.floorPoly = dhSavedPoly; layout.wallSegments = dhSavedWalls; room.floorBounds = dhSavedBounds; }
   return { hoard: hoard, pA: pA, pB: pB, dirs: dirs, bounds: bounds,
            center: centerSpot, centerInfo: centerInfo,
            depth: ext.depth, width: ext.width, hoardDist: hoardDist, onTable: onTable,
-           mislocalized: dhMisloc };
+           mislocalized: dhMisloc, anchor: pos.clone(), livePlayer: dhLivePos,
+           portalSurface: [snapA.surface || "?", snapB.surface || "?"] };
+}
+/* ONE canonical player position: xrState.playerPos/fwd, refreshed
+   from the XR camera EVERY frame. Debug beacons/line, log verdicts,
+   maybeReplaceLayout, HUD and placement all read this same object.
+   Previously xrState.playerPos was captured once in placeXRLayout
+   and never updated, while dhUpdate read the live camera — so debug
+   showed the real player while placement/log verdicts used a stale
+   pose from layout time. That divergence is the bug Michael saw. */
+function dhRefreshCanonicalPlayer() {
+  if (typeof G === "undefined" || !G.inXR) return null;
+  var xrCam = renderer.xr.getCamera();
+  if (!xrState.playerPos) xrState.playerPos = new THREE.Vector3();
+  if (!xrState.fwd) xrState.fwd = new THREE.Vector3(0, 0, -1);
+  xrCam.getWorldPosition(xrState.playerPos);
+  var q = new THREE.Quaternion();
+  xrCam.getWorldQuaternion(q);
+  xrState.fwd.set(0, 0, -1).applyQuaternion(q);
+  xrState.fwd.y = 0;
+  if (xrState.fwd.lengthSq() < 0.01) xrState.fwd.set(0, 0, -1);
+  xrState.fwd.normalize();
+  return xrState.playerPos;
 }
 function placeXRLayout(force) {
   dhLog("placeXRLayout force=" + !!force + " source=" + room.source +
         " planes=" + xrState.planesSeen + " meshes=" + xrState.meshesSeen);
-  var xrCam = renderer.xr.getCamera();
-  var pos = new THREE.Vector3(), quat = new THREE.Quaternion();
-  xrCam.getWorldPosition(pos);
-  xrCam.getWorldQuaternion(quat);
-  var fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(quat);
-  fwd.y = 0;
-  if (fwd.lengthSq() < 0.01) fwd.set(0, 0, -1);
-  fwd.normalize();
+  dhRefreshCanonicalPlayer();
+  var pos = xrState.playerPos.clone();
+  var fwd = xrState.fwd.clone();
   // local-floor: y=0 is floor; a detected floor plane refines it
   layout.floorY = room.floorBounds ? room.floorY : 0;
-  xrState.playerPos = pos.clone();
-  xrState.fwd = fwd.clone();
   var placed = computeRoomLayout(pos, fwd);
+  layout.anchorPos = placed.anchor ? placed.anchor.clone() : pos.clone();
+  layout.portalSurface = placed.portalSurface;
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
   positionHudOnWall(pos, fwd);
   xrState.layoutPlaced = true;
@@ -5092,14 +5071,7 @@ function placeXRLayout(force) {
    just appeared. */
 function maybeReplaceLayout() {
   if (!xrState.layoutPlaced || !xrState.playerPos) return;
-  // mislocalized geometry: pose-based layout is intentional; don't churn
-  if (layout.floorPoly && layout.floorPoly.length >= 3 &&
-      !pointInPoly(xrState.playerPos.x, xrState.playerPos.z, layout.floorPoly) &&
-      polyEdgeDist(xrState.playerPos.x, xrState.playerPos.z, layout.floorPoly).d > 0.6) {
-    dhLogThrottled("mislocReplace", 10000,
-      "maybeReplaceLayout skipped: player outside outline (mislocalized)");
-    return;
-  }
+  dhRefreshCanonicalPlayer();
   var invalid = false, footprintInvalid = false;
   if (layout.floorPoly && !pointInPoly(layout.hoard.x, layout.hoard.z, layout.floorPoly)) { invalid = true; footprintInvalid = true; }
   if (layout.hoard.y <= layout.floorY + 0.08 &&
@@ -5132,13 +5104,15 @@ function maybeReplaceLayout() {
   xrState.lastReplaceMs = nowMs;
   dhLog("maybeReplaceLayout: invalid=" + invalid + " wave=" + G.wave +
         " active=" + activeUnits());
-  var placed = computeRoomLayout(xrState.playerPos, xrState.fwd);
+  var placed = computeRoomLayout(xrState.playerPos.clone(), xrState.fwd.clone());
+  layout.anchorPos = placed.anchor ? placed.anchor.clone() : xrState.playerPos.clone();
+  layout.portalSurface = placed.portalSurface;
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
     Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
     Math.hypot(placed.pB.x - layout.portals[1].x, placed.pB.z - layout.portals[1].z);
   if (moved < 0.08) return;   // same layout: nothing gained, avoid churn
   setLayout(placed.hoard, placed.pA, placed.pB, placed.bounds, placed.dirs);
-  positionHudOnWall(xrState.playerPos, xrState.fwd);
+  positionHudOnWall(layout.anchorPos || xrState.playerPos, xrState.fwd);
   // hoard gold follows the pile; loose/stolen gold is untouched
   for (var i = 0; i < gold.length; i++) {
     if (gold[i].state === "hoard") {
@@ -5225,7 +5199,20 @@ function processRoomMapping(frame) {
         rec.aabb = { minX: minX, maxX: maxX, minY: minY, maxY: maxY, minZ: minZ, maxZ: maxZ };
         rec.px = center.x; rec.py = center.y; rec.pz = center.z;
         rec.lastChanged = plane.lastChangedTime;
-        rec.overlay = debugPolygonOverlay(pts, labelColor(label, orientation));
+        var dhH = rec.aabb.maxY - rec.aabb.minY;
+        var dhExtent = Math.max(rec.aabb.maxX - rec.aabb.minX,
+                                rec.aabb.maxZ - rec.aabb.minZ);
+        rec.portalOk = rec.kind === "wall" &&
+          (label === "wall" || label === "") && dhH >= 1.25 &&
+          rec.aabb.maxY >= layout.floorY + 1.25 && dhExtent >= 0.95;
+        rec.overlay = debugPolygonOverlay(pts,
+          labelColor(label, orientation), rec.portalOk);
+        var dhSurfLabel = dhLabelSprite(
+          ((label || rec.kind || "surface") + (rec.portalOk
+            ? " PORTAL OK" : " no")).toUpperCase(),
+          rec.portalOk ? "#2eff7a" : "#c8d4dc", 0.62);
+        dhSurfLabel.position.copy(center);
+        rec.overlay.add(dhSurfLabel);
         debugPlaneGroup.add(rec.overlay);
         // walls + furniture tops occlude raiders behind them
         if (rec.kind === "wall" || rec.kind === "furniture") {
@@ -5264,10 +5251,7 @@ function processRoomMapping(frame) {
         if (rec && rec.lastChanged === mesh.lastChangedTime && rec.label === label) {
           // pose can drift without a geometry change: keep overlays glued
           if (rec.occluder) rec.occluder.matrix.fromArray(pose.transform.matrix);
-          if (rec.overlay) {
-            rec.overlay.matrixAutoUpdate = false;
-            rec.overlay.matrix.fromArray(pose.transform.matrix);
-          }
+          // mesh debug overlay intentionally not created/shown
           return;
         }
         var verts = mesh.vertices, idx = mesh.indices;
@@ -5285,20 +5269,7 @@ function processRoomMapping(frame) {
         rec.occluder.renderOrder = -1;   // depth first: furniture hides raiders
         rec.occluder.frustumCulled = false;
         scene.add(rec.occluder);
-        // transparent debug twin: fill + wireframe, color by label
-        var col = labelColor(label, null);
-        var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col,
-          transparent: true, opacity: label === "global mesh" ? 0.10 : 0.22,
-          side: THREE.DoubleSide, depthWrite: false }));
-        fill.renderOrder = 20; fill.frustumCulled = false;
-        var wire = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col,
-          transparent: true, opacity: 0.28, wireframe: true, depthWrite: false }));
-        wire.renderOrder = 21; wire.frustumCulled = false;
-        rec.overlay = new THREE.Group();
-        rec.overlay.add(fill); rec.overlay.add(wire);
-        rec.overlay.matrixAutoUpdate = false;
-        rec.overlay.matrix.fromArray(pose.transform.matrix);
-        debugMeshGroup.add(rec.overlay);
+        rec.overlay = null; // white/global mesh NOT shown (Michael)
         // world AABB (sampled) for collider derivation
         var m = new THREE.Matrix4().fromArray(pose.transform.matrix);
         var v = new THREE.Vector3();
@@ -5705,6 +5676,7 @@ function animate(nowMs, frame) {
         clamp(G.breath / CFG.breathMax * 100, 0, 100) + "%";
     }
 
+    if (G.inXR) dhRefreshCanonicalPlayer();
     if (G.inXR && frame) processRoomMapping(frame);
     if (G.inXR && !xrState.layoutPlaced) {
       // Give plane/mesh detection a moment to report the room before
