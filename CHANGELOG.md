@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.8 — 2026-12-27 9:13 AM ET
+## v2.8 — 2026-12-27 9:13 AM ET (f287a3c)
 
 - Debug object labels: every furniture-ish mesh/plane record gets
   a floating label — Quest label + source, bounding-box size in
