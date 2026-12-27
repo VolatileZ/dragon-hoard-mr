@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.10-anim.8";
-var BUILD_TIMESTAMP = "2026-12-27 6:43 PM ET";
+var BUILD_VERSION = "v3.10-anim.9";
+var BUILD_TIMESTAMP = "2026-12-27 6:50 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -4410,7 +4410,7 @@ function updateDying(dt, time) {
       fz = lerp(d.hitZ, d.z + backZ * d.h * 0.45, fallK);
       fy = lerp(d.y + d.h * 0.55, d.y + d.h * 0.08, fallK);
     }
-    poseFlame(d.idx, fx, fy, fz, d.h * 1.05 * fk, d.h * 2.2 * fk, time, d.seed);
+    poseFlame(d.idx, fx, fy, fz, d.h * 0.74 * fk, d.h * 1.54 * fk, time, d.seed);
     /* dust drifts up */
     if (Math.random() < 0.7)
       burst(d.x + (Math.random() - 0.5) * d.h * 0.5,
@@ -8584,20 +8584,6 @@ function animate(nowMs, frame) {
         _su.state = "seek"; _su.portalId = -1;
         if (_si % 3 === 0) _su.carry = [0];
         paintUnit(_su);
-      }
-    }
-    if (location.search.indexOf("debugdir") >= 0) {
-      var _kbs = [[1,0],[-1,0],[0,1],[0,-1]];
-      for (var _di = 0; _di < 4; _di++) {
-        var _du = units[_di];
-        _du.active = true; _du.type = "knight"; _du.brute = false;
-        _du.h = 0.22; _du.w = 1; _du.hp = _du.maxHp = 3; _du.carry = [];
-        _du.x = layout.hoard.x - 0.75 + _di * 0.5;
-        _du.z = layout.hoard.z; _du.y = layout.floorY; _du.yaw = 0;
-        _du.vx = 0; _du.vz = 0; _du.state = "stunned";
-        _du.stateT = 0.3; _du.stunT = 10;
-        _du.kbX = _kbs[_di][0]; _du.kbZ = _kbs[_di][1];
-        _du.portalId = -1; paintUnit(_du); poseUnit(_du, G.time);
       }
     }
     poseGold(G.time);
