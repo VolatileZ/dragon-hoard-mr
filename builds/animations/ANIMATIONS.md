@@ -224,3 +224,5 @@ v3.8-anim.5: death 0.8s intense flame; stunned directional flop (hit dir plumbed
 v3.8-anim.6: directional death (all types fall away from hit), knight stun softer + smooth resume envelope, solid non-flicker flame taper, smaller impact flame.
 
 v3.10-anim.7: roll sign fix (Rz+ tilts head to -X; side stumble/death/brace were mirrored).
+
+v3.10-anim.8: ?debugdir=1 four-knight direction audit scene (kb +X,-X,+Z,-Z, facing +Z).
