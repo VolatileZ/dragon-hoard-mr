@@ -1,3 +1,16 @@
 {
-  "builds": []
+  "builds": [
+    {
+      "branch": "test-size-small",
+      "date": "2026-12-27",
+      "basedOn": "v2.18",
+      "note": "units half size"
+    },
+    {
+      "branch": "test-size-big",
+      "date": "2026-12-27",
+      "basedOn": "v2.18",
+      "note": "units double size"
+    }
+  ]
 }
