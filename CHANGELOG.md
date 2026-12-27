@@ -4,6 +4,19 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.11 — 2026-12-26 11:54 PM ET (prepared, not yet pushed)
+
+- Solid-white raiders in the portal: diorama clones captured
+  instanceColor=null at startup (created lazily by first
+  setColorAt), so units rendered with bare white material color;
+  gold was fine because its color is in the material. Clone
+  instance colors now re-sync every diorama render.
+- Trees removed (not noticeable through the low window); fog
+  removed entirely. More flowers (90) plus grass tufts (150),
+  scattered on the green only, never on the dirt path. Raiders
+  spawn deeper (~0.66-0.88m) and empty-handed turnaround is
+  deeper; path extended to match.
+
 ## v1.10 — 2026-12-26 11:46 PM ET (3650dc8)
 
 - Whitish raiders inside the portal: the disc is opaque (no

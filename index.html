@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.10";
-var BUILD_TIMESTAMP = "2026-12-26 11:46 PM ET";
+var BUILD_VERSION = "v1.11";
+var BUILD_TIMESTAMP = "2026-12-26 11:54 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2669,7 +2669,6 @@ function syncPortalAttrs() {
 /* ---- the still forest diorama (one scene, rendered per portal/eye) ---- */
 var dioramaScene = new THREE.Scene();
 dioramaScene.background = new THREE.Color(0xa9d2ee);
-dioramaScene.fog = new THREE.Fog(0xa9d2ee, 1.6, 4.5);
 dioramaScene.add(new THREE.HemisphereLight(0xeaf6ff, 0x3d6b35, 1.15));
 var dioramaSun = new THREE.DirectionalLight(0xfff0c8, 1.6);
 dioramaSun.position.set(1.5, 3, 1.2);
@@ -2697,35 +2696,16 @@ dioramaScene.add(dioramaSun);
   dioramaScene.add(grass);
   // dirt path from the threshold into the trees
   var pathMats = [];
-  for (var pi = 0; pi < 9; pi++) {
+  for (var pi = 0; pi < 13; pi++) {
     var pz = -0.06 - pi * 0.16;
     pathMats.push(mat4(Math.sin(pi * 1.3) * 0.05, 0.001 + pi * 0.0004, pz,
       -Math.PI / 2, 0, pi * 0.7, 0.30 - pi * 0.012, 0.19, 1));
   }
   inst(new THREE.CircleGeometry(0.5, 14),
     new THREE.MeshStandardMaterial({ color: 0x8a6b48, roughness: 1 }), pathMats);
-  // trees close in within ~1.2m so the world feels complete through
-  // a 0.27m window; trunks + canopy bottoms occlude the distance
-  var trunkMats = [], canopyMats = [], bushMats = [], rockMats = [], flowerMats = [];
-  var treeSpots = [
-    [-0.42, -0.75], [0.46, -0.85], [-0.75, -1.15], [0.82, -1.25],
-    [-0.30, -1.45], [0.34, -1.60], [-1.15, -1.7], [1.2, -1.8],
-    [-0.65, -2.1], [0.7, -2.25], [0.0, -2.6], [-1.5, -2.5], [1.55, -2.6],
-    [-0.95, -0.55], [1.0, -0.6]
-  ];
-  for (var ti = 0; ti < treeSpots.length; ti++) {
-    var tx = treeSpots[ti][0], tz = treeSpots[ti][1];
-    var th = 1.15 + (ti % 4) * 0.22;
-    trunkMats.push(mat4(tx, th / 2, tz, 0, ti * 1.7, 0, 0.055, th, 0.055));
-    canopyMats.push(mat4(tx, th + 0.22, tz, 0, ti * 2.3, 0, 0.42, 0.34, 0.42));
-    canopyMats.push(mat4(tx + 0.14, th + 0.02, tz + 0.08, 0, ti, 0, 0.28, 0.24, 0.28));
-  }
-  inst(new THREE.CylinderGeometry(0.75, 1.15, 1, 7),
-    new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1, flatShading: true }),
-    trunkMats);
-  inst(new THREE.IcosahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ color: 0x2f6b2e, roughness: 1, flatShading: true }),
-    canopyMats);
+  // no trees (Michael: not noticeable through the low window);
+  // the clearing reads from grass, path, bushes, flowers, tufts
+  var bushMats = [], rockMats = [], flowerMats = [], tuftMats = [];
   var bushSpots = [[-0.30, -0.42], [0.34, -0.48], [-0.55, -0.9], [0.6, -1.0],
     [-0.22, -1.1], [0.26, -1.3], [-0.85, -1.45], [0.9, -1.55]];
   for (var bi = 0; bi < bushSpots.length; bi++) {
@@ -2743,14 +2723,37 @@ dioramaScene.add(dioramaSun);
   inst(new THREE.IcosahedronGeometry(1, 0),
     new THREE.MeshStandardMaterial({ color: 0x8d9299, roughness: 0.95, flatShading: true }),
     rockMats);
-  for (var fi = 0; fi < 26; fi++) {
-    var fa = fi * 2.39996, fr = 0.28 + (fi % 7) * 0.13;
-    flowerMats.push(mat4(Math.cos(fa) * fr, 0.018, -0.55 + Math.sin(fa) * fr * 0.8,
-      0, fi, 0, 0.012, 0.012, 0.012));
+  // flowers + grass tufts scattered on the green only, never on
+  // the dirt path (|x| > 0.24 clears the path + its wiggle)
+  function scatter(n, seed) {
+    var pts = [], a = seed;
+    while (pts.length < n) {
+      a = (a * 16807) % 2147483647;
+      var rx = (a / 2147483647) * 2.6 - 1.3;
+      a = (a * 16807) % 2147483647;
+      var rz = -0.15 - (a / 2147483647) * 1.9;
+      if (Math.abs(rx) < 0.24) continue;
+      pts.push([rx, rz]);
+    }
+    return pts;
+  }
+  var flowerPts = scatter(90, 1234567);
+  for (var fi = 0; fi < flowerPts.length; fi++) {
+    flowerMats.push(mat4(flowerPts[fi][0], 0.016, flowerPts[fi][1],
+      0, fi, 0, 0.013, 0.013, 0.013));
   }
   inst(new THREE.IcosahedronGeometry(1, 0),
-    new THREE.MeshStandardMaterial({ color: 0xf2e6a2, roughness: 0.8, flatShading: true }),
+    new THREE.MeshStandardMaterial({ color: 0xf7efc0, roughness: 0.8, flatShading: true }),
     flowerMats);
+  var tuftPts = scatter(150, 7654321);
+  for (var gi = 0; gi < tuftPts.length; gi++) {
+    tuftMats.push(mat4(tuftPts[gi][0], 0.028, tuftPts[gi][1],
+      (gi % 5 - 2) * 0.12, gi * 1.7, (gi % 3 - 1) * 0.15,
+      0.020, 0.055 + (gi % 4) * 0.012, 0.020));
+  }
+  inst(new THREE.ConeGeometry(1, 1, 5),
+    new THREE.MeshStandardMaterial({ color: 0x5da344, roughness: 1, flatShading: true }),
+    tuftMats);
 })();
 
 /* stolen-gold pile: the gold pieces themselves, piled tight by the
@@ -2795,6 +2798,7 @@ var dioramaUnitGroup = new THREE.Group();
 dioramaUnitGroup.matrixAutoUpdate = false;
 dioramaScene.add(dioramaUnitGroup);
 var dioramaClipMaterials = [];
+var dioramaClonePairs = [];
 function addDioramaClone(srcMesh) {
   var mat = srcMesh.material.clone();
   addPortalClip(mat, -1, 0);
@@ -2804,6 +2808,7 @@ function addDioramaClone(srcMesh) {
   clone.instanceColor = srcMesh.instanceColor;
   clone.frustumCulled = false;
   dioramaUnitGroup.add(clone);
+  dioramaClonePairs.push([srcMesh, clone]);
   return clone;
 }
 for (var _ck in SLOTS) addDioramaClone(SLOTS[_ck]);
@@ -2881,6 +2886,14 @@ function renderPortalDioramas() {
   dioramaFrame++;
   if (qualityLevel >= 2 && (dioramaFrame & 1)) return;  // half-rate under load
   syncPortalAttrs();
+  /* instanceColor is created lazily by the first setColorAt, which
+     happens after clones are built: a clone that captured null
+     renders units solid white (material color, no instance tint).
+     Gold was unaffected — its color is in the material. Re-sync. */
+  for (var cp = 0; cp < dioramaClonePairs.length; cp++) {
+    dioramaClonePairs[cp][1].instanceColor =
+      dioramaClonePairs[cp][0].instanceColor;
+  }
   var eyes;
   if (G.inXR) {
     if (renderer.xr.updateCamera) {
@@ -2934,15 +2947,6 @@ function renderPortalDioramas() {
       dioramaCamera.quaternion.copy(_portalQuat).invert().multiply(_eyeQuat);
       dioramaCamera.updateMatrixWorld();
       dioramaCamera.updateProjectionMatrix();
-      /* fog starts beyond the portal, not at a fixed eye distance:
-         the virtual camera sits at the eye, so fixed fog distances
-         washed raiders just inside the portal toward pale blue
-         (Michael: faded/whitish in the diorama, fine in the dome).
-         Units stage <=0.62m behind the disc: unfogged. Trees at
-         ~1.2m get a slight haze. */
-      var eyeDist = _rel.length();
-      dioramaScene.fog.near = eyeDist + 0.85;
-      dioramaScene.fog.far = eyeDist + 3.1;
       renderer.setRenderTarget(portal.dioramaRT[e]);
       renderer.render(dioramaScene, dioramaCamera);
       _viewProj.copy(dioramaCamera.projectionMatrix)
@@ -3019,7 +3023,7 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     // window while staging, then walk out through the threshold
     u.portalId = portalIdx; u.returnPortal = portalIdx; u.trips = 0;
     u.portalLat = rand(-0.09, 0.09);
-    var spawnPt = portalLocalToWorld(portalIdx, u.portalLat, rand(-0.62, -0.45));
+    var spawnPt = portalLocalToWorld(portalIdx, u.portalLat, rand(-0.88, -0.66));
     u.x = spawnPt.x; u.z = spawnPt.z;
     u.y = layout.floorY;
     // exit point: fan out through the dome's floor perimeter, staying
@@ -3500,7 +3504,7 @@ function updateUnit(u, dt) {
       var carryingOut = u.carry.length > 0;
       var dest = carryingOut
         ? portalLocalToWorld(u.returnPortal, PILE_LOCAL.x - 0.09, PILE_LOCAL.z + 0.10)
-        : portalLocalToWorld(u.returnPortal, u.portalLat, -0.52);
+        : portalLocalToWorld(u.returnPortal, u.portalLat, -0.80);
       var ddOut = portalSteer(u, dest.x, dest.z,
         unitSpeed(u) * (carryingOut ? 1.0 : 1.2), dt);
       if (ddOut < 0.06 || u.stateT > 8) {

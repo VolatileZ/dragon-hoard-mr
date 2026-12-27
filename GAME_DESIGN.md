@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-26 (v1.10 live, pushed as 3650dc8). This file describes the game as it
+Last updated: 2026-12-26 (v1.11 prepared, awaiting push approval). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -60,27 +60,30 @@ stragglers fleeing so a wave can never soft-lock.
   blocked. The dome interior is shielded: raiders inside can't be shot;
   carriers must cross the dome to the wall face to escape.
 - Portal dioramas (v1.7): each portal semicircle is a window into a
-  small, completely still forest diorama (same diorama reused for
+  small, completely still grass-clearing diorama (same diorama reused for
   both portals; no per-portal tints — cyan/violet remain debug-only
   labels). Both portal domes/outlines are the same blue, kept light
-  and mostly transparent so the dome doesn't blow out the forest.
-  Forest fog is measured from the portal, not the eye, so raiders
-  just inside stay unfogged and match their in-room colors. Rendered in stereo: per portal and per eye from a virtual
+  and mostly transparent so the dome doesn't blow out the clearing.
+  No trees, no fog (both removed v1.11: trees weren't noticeable
+  through the low window; fog washed raiders white). The clearing
+  is grass, a dirt path, bushes, rocks, flowers and grass tufts
+  on the green only, never on the path. Rendered in stereo: per portal and per eye from a virtual
   camera at that eye's pose, sampled projectively by the disc, so
   parallax and binocular depth are real. Raiders spawn in the
-  forest, visible staging through the window, walk out, raid,
+  clearing (~0.7-0.9m deep), visible staging through the window,
+  walk out, raid,
   return, deposit on that portal's tight gold pile by the portal
   edge (the gold pieces themselves, growing per coin; no mound or
   other graphic; piles independent per portal), then head back out
   — unlimited trips, HP retained, empty-handed fleers recycle too.
   Crossing slices seamlessly at the portal plane (per-instance clip
   attributes; no boundary graphics). No shooting into their world:
-  forest-side/crossing raiders are unreachable by flame, blast and
+  clearing-side/crossing raiders are unreachable by flame, blast and
   fireball. Perf: 640x640 targets, portals behind the head skipped,
   half-rate dioramas at the lowest quality level. Diorama renders
   must run with `renderer.xr.enabled = false`: while presenting,
   three.js `render()` substitutes the XR eye cameras for the
-  passed camera, which rendered the forest from the player's head
+  passed camera, which rendered the clearing from the player's head
   (solid green disc, v1.7 bug).
 - Hoard: 30% of the way from room center toward the player, at least
   2ft from the player, else the room center. If a suitable table/desk
