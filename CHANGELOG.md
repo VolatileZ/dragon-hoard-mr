@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.14 — 2026-12-27 12:18 AM ET (prepared, not yet pushed)
+## v1.14 — 2026-12-27 12:18 AM ET (fa82922)
 
 - Framed gold counter plaque above each portal showing how much
   gold that portal has collected.
