@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.3";
-var BUILD_TIMESTAMP = "2026-12-27 1:45 PM ET";
+var BUILD_VERSION = "v3.4";
+var BUILD_TIMESTAMP = "2026-12-27 1:55 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -3900,14 +3900,8 @@ function nearestGold(u, looseOnly, allowClaimed) {
   return best;
 }
 function chooseExitPortal(u) {
-  var best = 0, bestScore = 1e9;
-  for (var p = 0; p < 2; p++) {
-    var d = Math.sqrt(dist2XZ(u.x, u.z, layout.portals[p].x, layout.portals[p].z));
-    var score = d + rand(0, 0.45);
-    if (G.aimPortal === p) score += 0.65;             // avoid the guarded portal
-    if (score < bestScore) { bestScore = score; best = p; }
-  }
-  return best;
+  // Return to the portal they came from (Michael, v3.4).
+  return u.spawnPortal;
 }
 function decideTask(u) {
   u.castTarget = -1;
@@ -5879,6 +5873,8 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal, portalIdx)
         if (dPlayer > desiredPlayerDist + 0.6) {
           score += (dPlayer - desiredPlayerDist - 0.6) * 1.2;
         }
+        // farther portals preferred (Michael, v3.4)
+        score -= clamp(dPlayer, 0, 4.5) * 0.4;
         // dome should face the player/hoard, not sideways along a wall
         var toPlayerX = (playerPos.x - px) / (dPlayer || 1);
         var toPlayerZ = (playerPos.z - pz) / (dPlayer || 1);

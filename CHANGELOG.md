@@ -5,6 +5,11 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.4 — 2026-12-27 1:55 PM ET
+
+- Portal scoring prefers farther portals.
+- Raiders return to the portal they came from (was nearest).
+
 ## v3.3 — 2026-12-27 1:45 PM ET
 
 - A/X button in ready state rerolls portal positions (current

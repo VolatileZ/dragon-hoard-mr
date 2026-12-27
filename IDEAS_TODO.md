@@ -34,7 +34,6 @@ Manifest contention: serialize sub-deploys (one file on main).
   smarter discriminator than area ratio alone.
 - Clean out test branches (test-size-small/big) once real branch
   builds exist.
-- Units should return to the same portal they came from.
 
 ## Michael's list (2026-12-27)
 
