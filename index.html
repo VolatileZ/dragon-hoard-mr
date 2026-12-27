@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.2";
-var BUILD_TIMESTAMP = "2026-12-27 1:40 PM ET";
+var BUILD_VERSION = "v3.3";
+var BUILD_TIMESTAMP = "2026-12-27 1:45 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2596,7 +2596,9 @@ function drawWorldHud() {
     g.fillRect(106, 122, 300 * clamp(G.breath / CFG.breathMax, 0, 1), 14);
     if (G.mode === "ready") {
       g.fillStyle = "#ffb74d"; g.font = "bold 34px sans-serif";
-      g.fillText("Pull the trigger to begin", 256, 215);
+      g.fillText("Pull the trigger to begin", 256, 205);
+      g.font = "26px sans-serif"; g.fillStyle = "#f0dfc2";
+      g.fillText("A = reroll portals", 256, 248);
     }
   }
   hudTex.needsUpdate = true;
@@ -5158,6 +5160,27 @@ for (var ci = 0; ci < 2; ci++) {
    xr-standard gamepad mapping: buttons[5] is the secondary face
    button — B on the right Touch controller, Y on the left, the
    topmost of the pair. Polled once per frame from animate(). */
+/* A/X (buttons[4]) in ready state rerolls portal positions,
+   treating current spots as last game's (prev-position penalty),
+   for fast placement testing (Michael, v3.3). */
+function pollPortalRerollButton() {
+  if (!G.inXR || G.mode !== "ready") return;
+  for (var i = 0; i < xrControllers.length; i++) {
+    var ctrl = xrControllers[i];
+    var gp = ctrl.userData.gamepad;
+    var btn = gp && gp.buttons && gp.buttons[4];
+    var down = !!(btn && btn.pressed);
+    if (ctrl.userData.rerollWasDown === undefined) {
+      ctrl.userData.rerollWasDown = down;
+      continue;
+    }
+    if (down && !ctrl.userData.rerollWasDown) {
+      replacePortalsForNewGame();
+      hudDirty = true;
+    }
+    ctrl.userData.rerollWasDown = down;
+  }
+}
 function pollDebugTopButton() {
   if (!G.inXR) return;
   var fireFrom = -1;
@@ -7221,6 +7244,7 @@ function animate(nowMs, frame) {
         placeXRLayout(false);   // fallback: floor-only pose layout
       }
     }
+    pollPortalRerollButton();
     pollDebugTopButton();
     positionDebugSprites();
     updateDebugMenuHover();
