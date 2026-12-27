@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.8-anim.6";
-var BUILD_TIMESTAMP = "2026-12-27 6:04 PM ET";
+var BUILD_VERSION = "v3.10-anim.7";
+var BUILD_TIMESTAMP = "2026-12-27 6:24 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -3983,7 +3983,7 @@ function poseUnit(u, time) {
       var fk2 = clamp(dk / 0.38, 0, 1);
       var ease = fk2 * fk2 * (3 - 2 * fk2);
       lean = ease * 1.42 * dfD + Math.sin(clamp((dk - 0.38) / 0.2, 0, 1) * Math.PI) * 0.07 * dfD;
-      roll = ease * 1.42 * dsD;
+      roll = -ease * 1.42 * dsD;
       liftY = ease * h * 0.10;
       J.shoulderL.rotation.x = lerp(-1.15, -2.7, up) + wig;
       J.shoulderR.rotation.x = lerp(0, -2.9, up) - wig;
@@ -4002,7 +4002,7 @@ function poseUnit(u, time) {
       J.head.rotation.x = -0.28 * up;
       bob = Math.abs(Math.sin(t * 13)) * h * 0.03 * (1 - dk);
       lean = 0.22 * up + 0.38 * up * dfD;
-      roll = 0.38 * up * dsD;
+      roll = -0.38 * up * dsD;
       liftY = -h * 0.10 * up;
       squash = 1 - 0.10 * up;
       J.hipL.rotation.x = -0.55 * up + wig * 0.4;
@@ -4022,7 +4022,7 @@ function poseUnit(u, time) {
     if (u.type === "wizard") {
       /* brace in place, any direction: lean into the hit, staff planted */
       lean = -0.38 * ke * fD + 0.12 * ke;
-      roll = -0.38 * ke * sD;
+      roll = 0.38 * ke * sD;
       squash = 1 - 0.07 * ke;
       J.hipL.rotation.x = -0.5 * ke; J.hipR.rotation.x = 0.35 * ke;
       J.hipL.rotation.z = -0.3 * ke; J.hipR.rotation.z = 0.3 * ke;
@@ -4033,7 +4033,7 @@ function poseUnit(u, time) {
     } else {
       var amp = u.type === "knight" ? 0.62 : 1.0;
       lean = amp * ke * fD;
-      roll = amp * ke * sD;
+      roll = -amp * ke * sD;
       liftY = h * 0.08 * ke * Math.abs(fD);
       J.shoulderL.rotation.x = -2.4 * ke; J.shoulderR.rotation.x = -2.9 * ke;
       J.shoulderL.rotation.z = -0.9; J.shoulderR.rotation.z = 0.9;
@@ -4049,11 +4049,11 @@ function poseUnit(u, time) {
     var sDot = (u.vx * fwdZ - u.vz * fwdX) / spd;   // side component
     if (u.type === "wizard") {
       lean = -0.42 * easeT * fDot + 0.12 * easeT;
-      roll = -0.42 * easeT * sDot;
+      roll = 0.42 * easeT * sDot;
       squash = 1 - 0.08 * easeT;
     } else {
       lean = easeT * 1.15 * fDot;
-      roll = easeT * 1.15 * sDot;
+      roll = -easeT * 1.15 * sDot;
     }
     J.shoulderL.rotation.x = -2.6 + Math.sin(t * 18) * 0.5;
     J.shoulderR.rotation.x = -2.6 + Math.cos(t * 17) * 0.5;
@@ -6064,6 +6064,17 @@ function explode(pos, radius) {
   burst(pos.x, pos.y, pos.z, 44, 1.15, 0.75, FLAME_COLORS, 1.1, 0.35);
   burst(pos.x, pos.y, pos.z, 14, 0.55, 1.1, [0x8a8a8a, 0x5a5a5a], 0.7, 0.25);
   var R = radius || CFG.blastRadius;
+  // Own blast never throws things behind the player (v3.10):
+  // damp 85% of the velocity component toward the player.
+  var _tp = layout.hoardPlayer || xrState.playerPos;
+  function dampTowardPlayer(v) {
+    if (!_tp) return v;
+    var tx = _tp.x - pos.x, tz = _tp.z - pos.z;
+    var tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+    var comp = v.x * tx + v.z * tz;
+    if (comp > 0) { v.x -= tx * comp * 0.85; v.z -= tz * comp * 0.85; }
+    return v;
+  }
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
     if (!u.active || u.portalId >= 0 || u.state === "attract") continue;
@@ -6083,21 +6094,23 @@ function explode(pos, radius) {
     u.kbX = dx * inv; u.kbZ = dz * inv;
     var push = (2.34 * fall + 0.63) / TYPES[u.type].mass;
     if (shielded) push *= 0.45;
-    launchUnit(u, dx * inv * push, 1.35 * fall + 0.50, dz * inv * push);
+    var _lv = dampTowardPlayer({ x: dx * inv * push, z: dz * inv * push });
+    launchUnit(u, _lv.x, 1.35 * fall + 0.50, _lv.z);
   }
   // loose gold gets scattered (risk: toward a portal!)
   for (var j = 0; j < gold.length; j++) {
     var g = gold[j];
-    if (g.state !== "loose" && g.state !== "hoard") continue;
+    if (g.state !== "loose") continue;   // hoard gold anchored (v3.10)
     var gx = g.x - pos.x, gz = g.z - pos.z;
     var gd = Math.hypot(gx, gz);
     if (gd > R) continue;
-    if (g.state === "hoard" && gd > R * 0.55) continue;   // hoard mostly stays put
     var gfall = clamp(1 - gd / R, 0.15, 1);
-    if (g.state === "hoard") { g.state = "loose"; g.claimedBy = -1; }
     var ginv = 1 / (gd || 0.05);
-    g.vx += gx * ginv * 1.22 * gfall + rand(-0.135, 0.135);
-    g.vz += gz * ginv * 1.22 * gfall + rand(-0.135, 0.135);
+    var _gv = dampTowardPlayer({
+      x: gx * ginv * 1.22 * gfall + rand(-0.135, 0.135),
+      z: gz * ginv * 1.22 * gfall + rand(-0.135, 0.135) });
+    g.vx += _gv.x;
+    g.vz += _gv.z;
     g.vy = Math.max(g.vy, 0.95 * gfall);
     g.y += 0.02;
   }
