@@ -159,7 +159,7 @@
 </div>
 
 <div id="banner"></div>
-<div id="hint" style="display:none">Tap / quick-click: flame spurt &nbsp;·&nbsp; Hold ½s then release: fireball &nbsp;·&nbsp; Drag to aim</div>
+<div id="hint" style="display:none">Hold click: rapid flame &nbsp;·&nbsp; Hold G then release: charged fireball &nbsp;·&nbsp; Drag to aim</div>
 <div id="errBox"></div>
 
 <div id="card">
@@ -167,8 +167,8 @@
   <p>You are the dragon. Tiny knights, wizards, cutpurses and dwarves are raiding
      your gold through two magic portals — and none of them are here to fight you.
      They just want to grab a piece and run.</p>
-  <p class="rules"><b>Quick trigger tap</b> = flame spurt (vaporizes the weak, shield knights block it head-on).
-     <b>Hold the trigger ½ second</b> = fireball arc appears, targeted on the same spot your flame
+  <p class="rules"><b>Hold the trigger</b> = rapid flame (vaporizes the weak, shield knights block it head-on).
+     <b>Squeeze (grip) and hold</b> = fireball charges from small to full over 3s, targeted on the same spot your flame
      would hit; release to lob it there. Blasts scatter gold and
      launch raiders into each other. Gold dropped near a portal is gold half-stolen.</p>
   <div class="btnRow">
@@ -201,7 +201,7 @@
   </div>
 </div>
 
-<button id="triggerBtn">HOLD<br>for fireball<br>tap = flame</button>
+<button id="triggerBtn">HOLD<br>rapid flame</button>
 <div id="topBtns">
   <button id="pauseBtn">Pause</button>
   <button id="soundBtn">Sound on</button>
@@ -215,7 +215,7 @@
    DRAGON HOARD MR — Quest 3 WebXR mixed-reality shooting gallery.
    You are the dragon; tiny fantasy raiders steal gold pieces from
    a hoard near you and escape through two shielded portals.
-   One trigger: quick tap = flame spurt, hold 500ms = fireball.
+   Trigger = rapid flame; squeeze = charged fireball (3s to full).
    Rendering: instanced unit parts (shared geo/materials), pooled
    particles/projectiles/gold, no shadows/post in XR, adaptive
    quality. Desktop/mobile preview simulates a living room.
@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.5-anim.1";
-var BUILD_TIMESTAMP = "2026-12-27 2:05 PM ET";
+var BUILD_VERSION = "v3.6-anim.2";
+var BUILD_TIMESTAMP = "2026-12-27 2:19 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -262,7 +262,7 @@ var CFG = {
   maxUnits: 56, goldCount: 30, wavesTotal: 6,
   portalRadius: 0.27225,            // shield dome radius (v1 0.495 -> halved -> +10%)
   breathMax: 100, flameCost: 3, fireballCost: 20, breathRegen: 26, // per sec, generous
-  holdMs: 500, flameSpeed: 13.5, fireballSpeed: 4.86, fireballGrav: -3.24,
+  holdMs: 500, rapidPerSec: 6, chargeSec: 3, flameSpeed: 13.5, fireballSpeed: 4.86, fireballGrav: -3.24,
   blastRadius: 0.351,               // explosion radius (was 0.39)
   flameRange: 9
 };
@@ -2701,7 +2701,7 @@ for (var bi = 0; bi < 4; bi++) {
     vertexShader: shieldShader.vertexShader, fragmentShader: shieldShader.fragmentShader,
     uniforms: { uColor: { value: new THREE.Color(0xff7a26) }, uTime: { value: 0 }, uPulse: { value: 0 } },
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
-  var bMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), bMat);
+  var bMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), bMat); // dome, not sphere (v3.6)
   bMesh.visible = false; bMesh.renderOrder = 9; scene.add(bMesh);
   var bGlow = glowSprite(0xffa040, 1, 0); bGlow.visible = false; scene.add(bGlow);
   bubbles.push({ mesh: bMesh, mat: bMat, glow: bGlow, t: 0, dur: 0.45, radius: 1, active: false });
@@ -2711,7 +2711,7 @@ function spawnBubble(pos, radius) {
     var b = bubbles[i];
     if (b.active) continue;
     b.active = true; b.t = 0; b.radius = radius;
-    b.mesh.visible = true; b.mesh.position.copy(pos); b.mesh.scale.setScalar(0.08);
+    b.mesh.visible = true; b.mesh.position.set(pos.x, layout.floorY, pos.z); b.mesh.scale.setScalar(0.08);
     b.glow.visible = true; b.glow.position.copy(pos);
     b.glow.scale.set(radius * 3.2, radius * 3.2, 1);
     b.glow.material.opacity = 0.85;
@@ -2791,7 +2791,7 @@ for (var pi = 0; pi < 24; pi++) {
 }
 var fireballs = [];
 for (var fi = 0; fi < 6; fi++) {
-  fireballs.push({ active: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+  fireballs.push({ active: false, radius: CFG.blastRadius, pos: new THREE.Vector3(), vel: new THREE.Vector3(),
     mesh: makeFireballMesh(), trailT: 0 });
 }
 
@@ -2836,7 +2836,7 @@ var arcPoints = new THREE.Points(arcGeo, new THREE.PointsMaterial({ size: 0.0405
   color: 0xffa040, transparent: true, opacity: 0.95, depthWrite: false,
   blending: THREE.AdditiveBlending, sizeAttenuation: true }));
 arcPoints.frustumCulled = false; arcPoints.visible = false; arcPoints.renderOrder = 8; scene.add(arcPoints);
-var blastPreview = new THREE.Mesh(new THREE.SphereGeometry(CFG.blastRadius, 20, 14),
+var blastPreview = new THREE.Mesh(new THREE.SphereGeometry(CFG.blastRadius, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2),
   new THREE.MeshBasicMaterial({ color: 0xff7a26, transparent: true, opacity: 0.13,
     depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
 blastPreview.visible = false; blastPreview.renderOrder = 8; scene.add(blastPreview);
@@ -4147,7 +4147,11 @@ function poseUnit(u, time) {
       var dmgStage = Math.max(0, (u.maxHp || u.hp) - u.hp);
       if (dmgStage < 1) { slot.setMatrixAt(u.idx, _hideM); continue; }
     }
-    slot.setMatrixAt(u.idx, joint.matrixWorld);
+    if ((jn === "shield" || jn === "cracks") && u.type === "knight") {
+      _jm.copy(joint.matrixWorld).multiply(
+        new THREE.Matrix4().makeScale(1.28, 1.06, 1));
+      slot.setMatrixAt(u.idx, _jm);
+    } else slot.setMatrixAt(u.idx, joint.matrixWorld);
   }
   /* hide this unit in other types' slots */
   for (var ot in TYPE_SLOTS) {
@@ -4182,12 +4186,31 @@ function flushUnitSlots() {
    Gold drops immediately in sim; body does a short cartoon
    squash/spin/poof (~0.7s), non-interactive. */
 var dying = [];
+/* candle flame over dying raiders: additive teardrop, flickers upward */
+var flameGeo = (function () {
+  var pts = [];
+  for (var i = 0; i <= 10; i++) {
+    var k = i / 10;
+    pts.push(new THREE.Vector2(Math.sin(k * Math.PI) * 0.5 * (1 - k * 0.55), k));
+  }
+  return new THREE.LatheGeometry(pts, 12);
+})();
+var deathFlames = new THREE.InstancedMesh(flameGeo,
+  new THREE.MeshBasicMaterial({ color: 0xff8c2e, transparent: true,
+    opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }),
+  MAXU);
+deathFlames.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+deathFlames.frustumCulled = false;
+deathFlames.renderOrder = 8;
+scene.add(deathFlames);
+for (var fi = 0; fi < MAXU; fi++) hidePart(deathFlames, fi);
+deathFlames.instanceMatrix.needsUpdate = true;
 function startDeathAnim(u) {
   animEvent("death", u);
   dying.push({ type: rigTypeOf(u), idx: u.idx, x: u.x, y: u.y, z: u.z,
-    yaw: u.yaw, h: u.h, w: u.w, t: 0, seed: u.seed });
-  burst(u.x, u.y + u.h * 0.5, u.z, 10, 0.35, 0.5,
-    [0xffffff, 0xffe082, 0xcfd8dc], 0.6, 0.22);
+    yaw: u.yaw, h: u.h, w: u.w, t: 0, seed: u.seed,
+    state: u.state, stateT: u.stateT, phase: u.phase,
+    vx: u.vx, vz: u.vz, carry: u.carry.slice() });
 }
 var _ghost = { idx: 0, type: "cutpurse", state: "idle", x: 0, y: 0, z: 0,
   vx: 0, vy: 0, vz: 0, yaw: 0, h: 0.13, w: 1, hp: 1, maxHp: 1, phase: 0,
@@ -4197,24 +4220,46 @@ function updateDying(dt, time) {
   for (var i = dying.length - 1; i >= 0; i--) {
     var d = dying[i];
     d.t += dt;
-    var k = d.t / 0.7;
+    var k = d.t / 1.0;
     if (k >= 1) {
       hideUnitParts(d.idx);
+      hidePart(deathFlames, d.idx);
+      deathFlames.instanceMatrix.needsUpdate = true;
       dying.splice(i, 1);
       continue;
     }
+    /* freeze in final frame, ash over, disintegrate upward */
     var g = _ghost;
     g.idx = d.idx; g.type = d.type === "brute" ? "knight" : d.type;
     g.brute = d.type === "brute";
-    g.x = d.x; g.z = d.z; g.seed = d.seed; g.w = d.w;
-    g.y = d.y + Math.sin(Math.min(k * 1.6, 1) * Math.PI) * d.h * 0.35;
-    g.yaw = d.yaw + k * k * 9;
-    g.h = d.h * (1 - k * 0.85);
-    g.state = "stunned"; g.stateT = k;
+    g.x = d.x; g.y = d.y; g.z = d.z; g.seed = d.seed; g.w = d.w;
+    g.yaw = d.yaw; g.h = d.h; g.phase = d.phase;
+    g.state = d.state === "launched" ? "stunned" : d.state;
+    g.stateT = d.stateT; g.vx = 0; g.vz = 0; g.carry = [];
     poseUnit(g, time);
-    if (Math.random() < 0.6)
-      burst(d.x, d.y + d.h * (0.4 + k * 0.6), d.z, 1, 0.08, 0.3,
-        [0xffffff, 0xffe082], -0.4, 0.18);
+    var ash = 1 - k * 0.75;
+    _col.setRGB(ash, ash * 0.96, ash * 0.92);
+    var slots = TYPE_SLOTS[d.type];
+    for (var jn in slots)
+      if (slots[jn] && slots[jn].isInstancedMesh) {
+        slots[jn].setColorAt(d.idx, _col);
+        if (slots[jn].instanceColor) slots[jn].instanceColor.needsUpdate = true;
+      }
+    /* candle flame: covers top, grows then dies, flickers */
+    var fk = Math.sin(Math.min(k * 1.15, 1) * Math.PI);
+    var flick = 1 + Math.sin(time * 31 + d.seed) * 0.14 +
+      Math.sin(time * 47 + d.seed * 2) * 0.08;
+    var fw = d.h * 0.85 * fk * flick, fh = d.h * 1.9 * fk * flick;
+    setPart(deathFlames, d.idx, d.x, d.y + d.h * 0.25, d.z,
+      Math.sin(time * 9 + d.seed) * 0.08, 0,
+      Math.cos(time * 11 + d.seed) * 0.08, fw, fh, fw);
+    deathFlames.instanceMatrix.needsUpdate = true;
+    /* dust motes rising off the body */
+    if (Math.random() < 0.85)
+      burst(d.x + (Math.random() - 0.5) * d.h * 0.5,
+        d.y + d.h * (0.3 + Math.random() * 0.8),
+        d.z + (Math.random() - 0.5) * d.h * 0.5,
+        2, 0.03, 0.55, [0x9e9e9e, 0xbdbdbd, 0xffb74d], -0.55, 0.2);
   }
   if (dying.length) flushUnitSlots();
 }
@@ -5813,12 +5858,13 @@ function fireballVelocity(origin, dir, outVel) {
   outVel.y -= 0.5 * CFG.fireballGrav * (flightT + FB_INTEGRATION_DT);
   return outVel;
 }
-function fireFireball(origin, dir) {
-  if (!spendBreath(CFG.fireballCost)) { AudioSys.bonk(); return false; }
+function fireFireball(origin, dir, radius) {
+  // cost already drained during charge (v3.6); radius = charged size
+  radius = radius || CFG.blastRadius;
   for (var i = 0; i < fireballs.length; i++) {
     var f = fireballs[i];
     if (f.active) continue;
-    f.active = true; f.trailT = 0;
+    f.active = true; f.trailT = 0; f.radius = radius;
     f.pos.copy(origin);
     fireballVelocity(origin, dir, f.vel);
     f.mesh.visible = true; f.mesh.position.copy(origin);
@@ -5829,12 +5875,12 @@ function fireFireball(origin, dir) {
   }
   return false;
 }
-function explode(pos) {
+function explode(pos, radius) {
   AudioSys.boom();
-  spawnBubble(pos, CFG.blastRadius);
+  spawnBubble(pos, radius || CFG.blastRadius);
   burst(pos.x, pos.y, pos.z, 44, 1.15, 0.75, FLAME_COLORS, 1.1, 0.35);
   burst(pos.x, pos.y, pos.z, 14, 0.55, 1.1, [0x8a8a8a, 0x5a5a5a], 0.7, 0.25);
-  var R = CFG.blastRadius;
+  var R = radius || CFG.blastRadius;
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
     if (!u.active || u.portalId >= 0 || u.state === "attract") continue;
@@ -5976,14 +6022,14 @@ function updateProjectiles(dt, time) {
     else if (sd < segLen) explodeAt = _bv2.copy(_pa).addScaledVector(_bv1, sd);
     else if (f.pos.y <= layout.floorY + 0.06) { f.pos.y = layout.floorY + 0.06; explodeAt = f.pos; }
     if (explodeAt) {
-      explode(_bv1.copy(explodeAt));   // copy: explode() reuses temp vectors
+      explode(_bv1.copy(explodeAt), f.radius);   // copy: explode() reuses temp vectors
       f.active = false; f.mesh.visible = false;
       continue;
     }
     f.mesh.position.copy(f.pos);
     f.mesh.userData.shellMat.uniforms.uTime.value = time;
     var pulse = 1 + Math.sin(time * 26 + i * 9) * 0.14;
-    f.mesh.scale.setScalar(pulse);
+    f.mesh.scale.setScalar(pulse * (0.4 + 0.6 * f.radius / CFG.blastRadius));
   }
 }
 
@@ -5992,25 +6038,73 @@ var aim = {
   origin: new THREE.Vector3(0, 1.4, 2.4),
   dir: new THREE.Vector3(0, -0.25, -1).normalize(),
   source: "preview",            // preview | xr0 | xr1
-  pressT: 0, pressed: false, armed: false, chargePlayed: false
+  pressT: 0, pressed: false, armed: false, chargePlayed: false,
+  nextRapidT: 0, charging: false, chargeSource: "", chargeT: 0,
+  chargeK: 0, chargeSpent: 0
 };
 function triggerDown(source) {
+  // primary: immediate flame, then rapid fire while held (v3.6)
   if (G.mode !== "playing" || aim.pressed) return;
-  aim.pressed = true; aim.armed = false; aim.chargePlayed = false;
+  aim.pressed = true;
   aim.source = source;
   aim.pressT = performance.now();
-  AudioSys.init(); AudioSys.charge();
+  AudioSys.init();
+  updateAim();
+  fireFlame(aim.origin, aim.dir);
+  aim.nextRapidT = performance.now() + 1000 / CFG.rapidPerSec;
+  recoilT = 1;
 }
 function triggerUp(source) {
   if (!aim.pressed || aim.source !== source) return;
-  var held = performance.now() - aim.pressT;
   aim.pressed = false;
-  if (G.mode !== "playing") { aim.armed = false; return; }
-  updateAim();   // fresh origin/dir at release
-  if (held >= CFG.holdMs) fireFireball(aim.origin, aim.dir);
-  else fireFlame(aim.origin, aim.dir);
-  aim.armed = false;
+}
+function pollRapidFire() {
+  if (!aim.pressed || G.mode !== "playing") return;
+  var now = performance.now();
+  if (now < aim.nextRapidT) return;
+  aim.nextRapidT = now + 1000 / CFG.rapidPerSec;
+  updateAim();
+  fireFlame(aim.origin, aim.dir);
   recoilT = 1;
+}
+/* secondary: squeeze = charged fireball (v3.6). Starts at 1/4 size
+   costing CFG.fireballCost, grows over chargeSec to full size,
+   draining up to another fireballCost as it grows. */
+function chargeRadius() {
+  return CFG.blastRadius * (0.25 + 0.75 * aim.chargeK);
+}
+function chargeDown(source) {
+  if (G.mode !== "playing" || aim.charging) return;
+  if (!spendBreath(CFG.fireballCost)) { AudioSys.bonk(); return; }
+  aim.charging = true; aim.armed = true;
+  aim.chargeSource = source; aim.source = source;
+  aim.chargeT = performance.now(); aim.chargeK = 0; aim.chargePlayed = false;
+  aim.chargeSpent = CFG.fireballCost;
+  AudioSys.init(); AudioSys.charge();
+}
+function chargeUp(source) {
+  if (!aim.charging || aim.chargeSource !== source) return;
+  aim.charging = false; aim.armed = false;
+  if (G.mode !== "playing") return;
+  updateAim();
+  fireFireball(aim.origin, aim.dir, chargeRadius());
+  recoilT = 1;
+}
+function pollCharge() {
+  if (!aim.charging) return;
+  var k = clamp((performance.now() - aim.chargeT) / (CFG.chargeSec * 1000), 0, 1);
+  var wantSpent = CFG.fireballCost * (1 + k);
+  var due = wantSpent - aim.chargeSpent;
+  if (due > 0) {
+    var pay = Math.min(due, G.breath);
+    G.breath -= pay; aim.chargeSpent += pay; hudDirty = true;
+    if (pay < due) {
+      // out of breath: growth freezes where it is
+      aim.chargeT = performance.now() - aim.chargeK * CFG.chargeSec * 1000;
+      return;
+    }
+  }
+  aim.chargeK = k;
 }
 var recoilT = 0;
 
@@ -6064,12 +6158,13 @@ window.addEventListener("keydown", function (e) {
   AudioSys.init();
   if (e.code === "Space") { e.preventDefault(); spaceDown = true; triggerDown("preview"); }
   else if (e.code === "KeyF" && G.mode === "playing") { updateAim(); fireFlame(aim.origin, aim.dir); recoilT = 1; }
-  else if (e.code === "KeyG" && G.mode === "playing") { updateAim(); fireFireball(aim.origin, aim.dir); recoilT = 1; }
+  else if (e.code === "KeyG") chargeDown("preview");
   else if (e.code === "KeyP") togglePause();
   else if (e.code === "KeyD") toggleDebug();
 });
 window.addEventListener("keyup", function (e) {
   if (e.code === "Space") { spaceDown = false; triggerUp("preview"); }
+  if (e.code === "KeyG") chargeUp("preview");
 });
 
 /* XR controllers: either hand, trigger = select; dragon rides the controller */
@@ -6116,6 +6211,10 @@ for (var ci = 0; ci < 2; ci++) {
       }
       triggerDown("xr" + idx);
     });
+    ctrl.addEventListener("squeezestart", function () {
+      AudioSys.init(); chargeDown("xr" + idx);
+    });
+    ctrl.addEventListener("squeezeend", function () { chargeUp("xr" + idx); });
     ctrl.addEventListener("selectend", function () {
       if (ctrl.userData.debugSwallow) { ctrl.userData.debugSwallow = false; return; }
       triggerUp("xr" + idx);
@@ -6326,28 +6425,26 @@ function updateGuides(time) {
     }
     arcGeo.attributes.position.needsUpdate = true;
     if (!impact) impact = _arcPos;
-    blastPreview.position.copy(impact);
-    blastPreview.scale.setScalar(1 + Math.sin(time * 7) * 0.04);
+    blastPreview.position.set(impact.x, layout.floorY, impact.z);
+    blastPreview.scale.setScalar((chargeRadius() / CFG.blastRadius) *
+      (1 + Math.sin(time * 7) * 0.04));
     impactRing.position.set(impact.x, layout.floorY + 0.015, impact.z);
+    impactRing.scale.setScalar(chargeRadius() / CFG.blastRadius);
   }
   // charge feedback: muzzle glow grows, armed tick at 500ms
   var dragon = G.inXR
     ? xrDragons[aim.source.indexOf("xr") === 0 ? Number(aim.source.slice(2)) : 0]
     : previewDragon;
-  if (aim.pressed) {
-    var held = performance.now() - aim.pressT;
-    var k = clamp(held / CFG.holdMs, 0, 1);
+  if (aim.charging) {
+    var k = aim.chargeK;
     dragon.userData.muzzleGlow.material.opacity = 0.25 + k * 0.75;
     dragon.userData.muzzleGlow.scale.setScalar(0.063 + k * 0.117);
     dragon.userData.jaw.position.y = -0.022 - k * 0.016;
     dragon.userData.nostrils.forEach(function (n) { n.material.opacity = k * 0.9; });
-    if (held >= CFG.holdMs && !aim.armed) {
-      aim.armed = true;
-      AudioSys.armed();
-      hapticPulse(aim.source, 0.7, 45);
-    } else if (held > 120 && !aim.chargePlayed) {
+    if (k >= 1 && !aim.chargePlayed) {
       aim.chargePlayed = true;
-      hapticPulse(aim.source, 0.25, 25);
+      AudioSys.armed();
+      hapticPulse(aim.chargeSource, 0.7, 45);
     }
   } else {
     dragon.userData.muzzleGlow.material.opacity *= 0.8;
@@ -8226,6 +8323,7 @@ function animate(nowMs, frame) {
         placeXRLayout(false);   // fallback: floor-only pose layout
       }
     }
+    pollRapidFire(); pollCharge();
     pollPortalRerollButton();
     pollDebugTopButton();
     positionDebugSprites();

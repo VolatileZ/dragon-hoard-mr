@@ -212,3 +212,5 @@ upright, burning hop-and-shake + soot, death squash/spin/poof 0.7s,
 single shiny gold nugget (no coin), portal dioramas off/black,
 ?stress=1 spawns 48 units for FPS check. Headless load verified,
 no page errors (file:// manifest fetch aside).
+
+v3.6-anim.2: death = freeze final frame + candle flame + ash/dust disintegrate upward (no shrink); knight shields 28% wider; rebased on v3.6 controls. Michael: FPS fine on anim.1.
