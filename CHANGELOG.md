@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.13 — 2026-12-27 11:25 AM ET
+## v2.13 — 2026-12-27 11:25 AM ET (ebd2ab7)
 
 - Loading screen: head-locked "Loading…" plate with spinner while
   room geometry collects; gold pile + portals load in at
