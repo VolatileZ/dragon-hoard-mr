@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design & State
 
-Last updated: 2026-12-26 (night, v1.4 prepared, awaiting Michael's push approval; read this first in any new thread)
+Last updated: 2026-12-26 (night, v1.5 prepared, awaiting Michael's push approval; read this first in any new thread)
 
 ## The game
 
@@ -16,7 +16,7 @@ in play.
   Fireball must land on the same spot flame would have hit.
 - Projectiles originate from the controller ("holding a dragon").
 - Generous shared breath pool; dynamic collision stuns.
-- Sizes mostly 4–7in, rare ~3in scouts, 9–11in brutes (units 10%
+- Sizes mostly 4–7in, rare 8–9in knight brutes (units 10%
   smaller than v1; speeds unchanged); normally 15–25
   active, up to ~50 peak (proposed numbers, not explicitly confirmed).
 
@@ -204,7 +204,7 @@ Versioning (Michael, 2026-12-26): bump the minor version with every
 commit; bump the major version only when he says so. Each build's
 label carries its build timestamp in Eastern Time.
 
-## v1.4 (prepared 2026-12-26 10:07 PM ET, NOT yet pushed)
+## v1.4 (2026-12-26 10:07 PM ET, pushed as 5dfc4de, live verified)
 
 - Global white mesh no longer occludes: detected meshes labeled
   "global mesh" get no depth-only occluder. Labeled object meshes
@@ -213,6 +213,22 @@ label carries its build timestamp in Eastern Time.
   overlay and the no-floor-plane AABB fallback. Placement, pathing
   and collision unchanged. Expected effect: raiders/gold visible
   through geometry only the global mesh covered; slight GPU saving.
+
+## v1.5 (prepared 2026-12-26 10:18 PM ET, NOT yet pushed)
+
+Batch of Michael's tweaks after testing v1.3/v1.4:
+
+1. Tiny cutpurse variant removed (was 12% at 6.7-8.1cm, same stats,
+   read as confusing). All cutpurses now normal size 9.5-11.3cm;
+   slight per-unit height jitter retained for all types.
+2. Big knight brutes (15%, 19.4-23.5cm) are now functionally
+   distinct: +2 HP (5 total) and 20% slower, carrying or not.
+   Size now signals toughness.
+3. Wizard staff body recolored brown -> uniform yellow (0xf2c94c,
+   same as belt/trim); blue orb unchanged.
+4. Speed-buff (haste) sparkles on the buffed unit doubled
+   (~14/s -> ~28/s, longer-lived, brighter mix) and the cast-complete
+   burst enlarged 12 -> 20, so a buffed raider reads at a glance.
 
 ## Process rules (Michael, 2026-12-26 — binding)
 

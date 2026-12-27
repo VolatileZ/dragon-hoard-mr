@@ -107,7 +107,7 @@
 <canvas id="gl"></canvas>
 <button id="debugBtn" aria-pressed="false" title="Toggle room-geometry debug overlays (D)">Room debug: off</button>
 <div id="debugPanel" aria-live="polite"></div>
-<div class="plate" id="buildInfo">v1.4</div>
+<div class="plate" id="buildInfo">v1.5</div>
 <div class="plate" id="fpsCounter">— fps</div>
 
 <div class="hud" id="hud" style="display:none">
@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.4";
-var BUILD_TIMESTAMP = "2026-12-26 10:07 PM ET";
+var BUILD_VERSION = "v1.5";
+var BUILD_TIMESTAMP = "2026-12-26 10:18 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2236,7 +2236,7 @@ function paintUnit(u) {
     setSlotColor(SLOTS.cone, i, 0x243a7d, 0.02);           // pointy hat
     setSlotColor(SLOTS.cyl, i, 0x243a7d, 0.02);            // brim
     setSlotColor(SLOTS.cone2, i, 0xe8e4da, 0.02);          // beard
-    setSlotColor(SLOTS.staff, i, 0x6b4a2f, 0.02);
+    setSlotColor(SLOTS.staff, i, 0xf2c94c, 0.02);           // staff body: uniform yellow
     setSlotColor(SLOTS.orb, i, 0x7ad0ff, 0);               // staff orb
     setSlotColor(SLOTS.boxB, i, 0xf2c94c, 0.02);           // belt
   } else { // dwarf
@@ -2501,10 +2501,14 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     u.hasteT = 0; u.stunT = 0; u.immuneT = 0; u.castTarget = -1;
     u.throwCd = rand(0.5, 1.5); u.emerged = false; u.lean = 0; u.tumble = 0;
     u.vx = u.vy = u.vz = 0; u.supportT = 0; u.retargetT = rand(0, 0.3);
-    // size variation: mostly 5-8in, rare tiny cutpurse / big knight
+    // size variation: slight per-unit jitter; rare big knight brute.
+    // (Tiny cutpurse variant removed: same stats, read as confusing.)
     u.h = T.h * rand(0.92, 1.10);
-    if (type === "cutpurse" && Math.random() < 0.12) u.h = rand(0.067, 0.081);  // tiny scout
-    if (type === "knight" && Math.random() < 0.15) u.h = rand(0.194, 0.235);   // big brute
+    u.brute = type === "knight" && Math.random() < 0.15;
+    if (u.brute) {
+      u.h = rand(0.194, 0.235);   // big brute: +2 HP, 20% slower (unitSpeed)
+      u.hp += 2;
+    }
     u.w = type === "dwarf" ? 1.45 : (type === "knight" ? 1.18 : 1.0);
     var p = layout.portals[portalIdx];
     var dir = layout.portalDirs[portalIdx];
@@ -2859,6 +2863,7 @@ function unitSpeed(u) {
   var T = TYPES[u.type];
   var s = u.carry.length ? T.carrySpeed : T.speed;
   if (u.type === "dwarf" && u.carry.length >= 2) s *= 0.82;
+  if (u.brute) s *= 0.8;   // big brutes: 20% slower, carrying or not
   if (u.state === "flee") s *= 1.28;
   return s * (0.92 + (u.seed % 1) * 0.16);
 }
@@ -2895,9 +2900,11 @@ function updateUnit(u, dt) {
   u.stateT += dt;
   if (u.hasteT > 0) {
     u.hasteT -= dt;
-    if (Math.random() < dt * 14) {
-      spawnParticle(u.x + rand(-0.05, 0.05), u.y + rand(0, u.h), u.z + rand(-0.05, 0.05),
-        0, 0.25, 0, 0.4, 0x7ad0ff, 0.3, 1);
+    // speed-buff sparkles: dense enough to read at a glance (v1.5)
+    if (Math.random() < dt * 28) {
+      spawnParticle(u.x + rand(-0.06, 0.06), u.y + rand(0, u.h * 1.1), u.z + rand(-0.06, 0.06),
+        rand(-0.04, 0.04), rand(0.30, 0.48), rand(-0.04, 0.04),
+        rand(0.45, 0.70), Math.random() < 0.35 ? 0xd6f2ff : 0x7ad0ff, 0.3, 1);
     }
   }
   if (u.immuneT > 0) u.immuneT -= dt;
@@ -3052,7 +3059,7 @@ function updateUnit(u, dt) {
       }
       if (u.stateT >= 0.95) {
         ca.hasteT = 3.6;
-        burst(ca.x, ca.y + ca.h * 0.7, ca.z, 12, 0.55, 0.5, [0x7ad0ff, 0xd6f2ff], 0.8, 0.4);
+        burst(ca.x, ca.y + ca.h * 0.7, ca.z, 20, 0.62, 0.6, [0x7ad0ff, 0xd6f2ff], 0.8, 0.4);
         u.state = "support"; u.stateT = 0; u.castTarget = -1; u.supportT = 0;
       }
       break;
