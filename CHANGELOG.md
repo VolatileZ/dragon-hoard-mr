@@ -5,7 +5,7 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v2.3 — 2026-12-27 2:11 AM ET (prepared locally, not pushed)
+## v2.3 — 2026-12-27 2:11 AM ET (89eb7c2)
 
 - Furniture colliders are footprint polygons instead of AABBs.
   AABBs were axis-aligned to the local-floor reference space,
