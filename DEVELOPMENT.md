@@ -15,6 +15,12 @@ them. Design lives in GAME_DESIGN.md, history in CHANGELOG.md.
   Exception: doc-only changes don't need permission — just make them,
   push, and report what changed. No version bump for doc-only commits.
 - One change at a time where practical; Michael may explicitly batch.
+- If a change hits snags, stop and ask Michael for advice — don't
+  plow through it. Same when he asks for an audit/report: report
+  first, change nothing until he directs it.
+- Experiment-branch code is a hint, not authoritative: port features
+  fresh onto main in one commit with docs written at the same time;
+  don't merge stale branches.
 - Never regress world-locked behavior.
 - Two failed fixes on the same issue → stop and reassess.
 - Michael flips the GitHub Pages source branch himself. No subfolder
@@ -71,5 +77,6 @@ push/deploy a new version.
   (stale claims, repeated corrections, compaction losing the thread),
   Kit should suggest starting a fresh session rather than pushing on
   with polluted context. The repo docs are the handoff: a new session
-  reads GAME_DESIGN.md + DEVELOPMENT.md + CHANGELOG.md and is current.
+  reads GAME_DESIGN.md + DEVELOPMENT.md + CHANGELOG.md +
+  IDEAS_TODO.md and is current.
   Suggesting is Kit's job; deciding is Michael's.

@@ -10,7 +10,14 @@ Quest 3 WebXR mixed-reality shooting gallery. The player is a dragon
 defending 30 individual gold pieces in their real room from small fantasy
 invaders who emerge from two shielded portal domes, steal gold, and carry
 it back to a portal to escape. Invaders never attack the player; the
-pressure is purely theft. Dropped gold stays in play where it fell.
+pressure is purely theft. Dropped gold stays in play where it fell. A gold piece is drawn as
+a faceted nugget on a flat coin disc (same pair in the hoard,
+carried, dropped, and in portal piles; purely cosmetic).
+Targeting: each piece has one primary claimant, but claims are
+shared when needed — if every piece is claimed, raiders race for a
+claimed piece rather than bouncing back out empty-handed, and when
+a piece is picked up everyone targeting it re-evaluates at once
+(v1.13; exclusive claims caused the turn-back-around bug).
 
 - **Win:** final wave's queue empty and every raider dead, with at
   least one coin kept. Raiders recycle through the portals without
@@ -42,7 +49,7 @@ from the removed tiny-cutpurse variant.
 | Knight | ~15cm | 3 | Shield blocks flame head-on; flank or fireball. Armor darkens and shield cracks accumulate per point of damage. |
 | Knight brute (15% of knights) | 19–24cm | 5 | +2 HP, 20% slower. Size signals toughness. |
 | Wizard | ~14cm | 2 | Support: hastes allies (+55% speed, 3.6s; tight sparkles + 3 bright motes orbiting the buffed unit + beam); levitates gold out personally if nobody to buff. Yellow staff, blue orb. |
-| Dwarf | ~11cm | 2 | Hauler: carries 2 coins (slower when loaded), prefers dropped gold. |
+| Dwarf | ~11cm | 2 | Hauler: carries 2 coins (slower when loaded), prefers dropped gold, relay-throws coins to teammates. |
 
 All invaders have eyes (knights: dots on the helm front). Waves: 6 total, composition escalates (cutpurses from wave 1, knights
 2+, dwarves 3+, wizards 4+, surge at 5–6). Active cap rises 18 → 48.
@@ -85,6 +92,15 @@ stragglers fleeing so a wave can never soft-lock.
   fireball. Perf: 768x768 targets with 2x MSAA (640/no-MSAA shimmered),
   portals behind the head skipped,
   half-rate dioramas at the lowest quality level. Diorama renders
+  Stereo is a hard requirement (Michael: "that's the whole magic
+  of MR/VR"); mono was rejected. Why render-to-texture instead of
+  building the clearing in the room: the passthrough wall isn't
+  rendered geometry to occlude with (in-world forest would leak
+  without a stencil mask), one diorama with two orientations and
+  independent pile/unit state is natural in texture space, and cost
+  is bounded/isolated from collision and raycasts. Stencil-masked
+  in-world is the fallback if per-eye texture selection ever fails
+  on the headset. Diorama renders
   must run with `renderer.xr.enabled = false`: while presenting,
   three.js `render()` substitutes the XR eye cameras for the
   passed camera, which rendered the clearing from the player's head
@@ -92,7 +108,9 @@ stragglers fleeing so a wave can never soft-lock.
 - Hoard: 30% of the way from room center toward the player, at least
   2ft from the player, else the room center. If a suitable table/desk
   top is right at that spot the pile goes on it; if blocked, nearest
-  clear inside spot reachable without crossing a wall.
+  clear inside spot reachable without crossing a wall. Edge case:
+  player within ~0.87m of center → gold defaults to center even if
+  that's inside 2ft (specified default, not yet revisited).
 
 ## Room geometry: what the Quest gives us, and what we use it for
 
