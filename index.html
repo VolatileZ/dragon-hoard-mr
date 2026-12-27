@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.11";
-var BUILD_TIMESTAMP = "2026-12-26 11:54 PM ET";
+var BUILD_VERSION = "v1.13";
+var BUILD_TIMESTAMP = "2026-12-27 12:09 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2182,6 +2182,7 @@ var SLOTS = {
       depthWrite: false }))
 };
 SLOTS.shadow.renderOrder = 1;
+SLOTS.shadow.visible = false;  // no unit shadows anywhere (Michael, v1.13)
 /* Haste orbiters: 3 bright motes circling a speed-buffed unit, so the
    buff reads in chaos (sparkles alone got lost). One InstancedMesh,
    indexed by unit slot; hidden unless hasteT > 0. */
@@ -2548,7 +2549,8 @@ function poseGold(time) {
    Raiders recycle without limit, retaining HP: deposit on
    their portal's tight gold pile (gold only, no mound graphic),
    turn around, head back out. Waves carry over (directorTick).
-   Perf: 640x640 targets, no MSAA, portals behind the head are
+   Perf: 768x768 targets, 2x MSAA (640/no-MSAA shimmered and
+   broke the seam), portals behind the head are
    skipped, quality level 2 renders dioramas every other frame.
    ================================================================ */
 var pileCounts = [0, 0];
@@ -2731,13 +2733,19 @@ dioramaScene.add(dioramaSun);
       a = (a * 16807) % 2147483647;
       var rx = (a / 2147483647) * 2.6 - 1.3;
       a = (a * 16807) % 2147483647;
-      var rz = -0.15 - (a / 2147483647) * 1.9;
+      var rz = -0.04 - (a / 2147483647) * 2.0;
       if (Math.abs(rx) < 0.24) continue;
       pts.push([rx, rz]);
     }
     return pts;
   }
   var flowerPts = scatter(90, 1234567);
+  // extra density right by the entrance, where it is actually seen
+  for (var nf = 0; nf < 26; nf++) {
+    var side = nf % 2 ? 1 : -1;
+    flowerPts.push([side * (0.25 + (nf % 5) * 0.07),
+      -0.06 - (nf % 7) * 0.055]);
+  }
   for (var fi = 0; fi < flowerPts.length; fi++) {
     flowerMats.push(mat4(flowerPts[fi][0], 0.016, flowerPts[fi][1],
       0, fi, 0, 0.013, 0.013, 0.013));
@@ -2746,6 +2754,11 @@ dioramaScene.add(dioramaSun);
     new THREE.MeshStandardMaterial({ color: 0xf7efc0, roughness: 0.8, flatShading: true }),
     flowerMats);
   var tuftPts = scatter(150, 7654321);
+  for (var nt = 0; nt < 40; nt++) {
+    var tside = nt % 2 ? 1 : -1;
+    tuftPts.push([tside * (0.24 + (nt % 6) * 0.06),
+      -0.05 - (nt % 8) * 0.05]);
+  }
   for (var gi = 0; gi < tuftPts.length; gi++) {
     tuftMats.push(mat4(tuftPts[gi][0], 0.028, tuftPts[gi][1],
       (gi % 5 - 2) * 0.12, gi * 1.7, (gi % 3 - 1) * 0.15,
@@ -2811,7 +2824,7 @@ function addDioramaClone(srcMesh) {
   dioramaClonePairs.push([srcMesh, clone]);
   return clone;
 }
-for (var _ck in SLOTS) addDioramaClone(SLOTS[_ck]);
+for (var _ck in SLOTS) if (_ck !== "shadow") addDioramaClone(SLOTS[_ck]);
 addDioramaClone(goldNuggets);
 addDioramaClone(goldCoins);
 
@@ -2830,7 +2843,7 @@ var _headFwd = new THREE.Vector3(), _toPortal = new THREE.Vector3();
 var dioramaFrame = 0;
 portals.forEach(function (portal, idx) {
   portal.dioramaRT = [0, 1].map(function () {
-    return new THREE.WebGLRenderTarget(640, 640, { samples: 0 });
+    return new THREE.WebGLRenderTarget(768, 768, { samples: 2 });
   });
   var uniforms = {
     mapL: { value: portal.dioramaRT[0].texture },
@@ -3068,15 +3081,17 @@ function claimGold(u, g) {
     gold[u.targetGold].claimedBy = -1;
   }
   u.targetGold = g ? g.idx : -1;
-  if (g) g.claimedBy = u.idx;
+  // shared targeting (option a): if another raider already claims
+  // this piece, keep their claim and just race them for it
+  if (g && g.claimedBy < 0) g.claimedBy = u.idx;
 }
-function nearestGold(u, looseOnly) {
+function nearestGold(u, looseOnly, allowClaimed) {
   var best = null, bestD = 1e9;
   for (var i = 0; i < gold.length; i++) {
     var g = gold[i];
     if (g.state !== "hoard" && g.state !== "loose") continue;
     if (looseOnly && g.state !== "loose") continue;
-    if (g.claimedBy >= 0 && g.claimedBy !== u.idx) continue;
+    if (!allowClaimed && g.claimedBy >= 0 && g.claimedBy !== u.idx) continue;
     var d = dist2XZ(u.x, u.z, g.x, g.z);
     if (g.state === "loose") d *= 0.55;               // loose gold is tempting
     if (d < bestD) { bestD = d; best = g; }
@@ -3097,7 +3112,7 @@ function decideTask(u) {
   u.castTarget = -1;
   if (u.carry.length > 0) {
     if (u.type === "dwarf" && u.carry.length < 2) {
-      var loose = nearestGold(u, true);
+      var loose = nearestGold(u, true) || nearestGold(u, true, true);
       if (loose && dist2XZ(u.x, u.z, loose.x, loose.z) < 1.7) {
         claimGold(u, loose); u.state = "seek"; u.stateT = 0; return;
       }
@@ -3111,6 +3126,9 @@ function decideTask(u) {
   var g = null;
   if (u.type === "dwarf") g = nearestGold(u, true) || nearestGold(u, false);
   else g = nearestGold(u, false);
+  // every piece claimed (few left, many recyclers): race for a
+  // claimed piece instead of bouncing straight back out
+  if (!g) g = nearestGold(u, false, true);
   if (g) { claimGold(u, g); u.state = "seek"; u.stateT = 0; }
   else { u.exitPortal = chooseExitPortal(u); u.state = "flee"; u.stateT = 0; }
 }
@@ -3543,8 +3561,7 @@ function updateUnit(u, dt) {
     }
     case "seek": {
       var g = u.targetGold >= 0 ? gold[u.targetGold] : null;
-      if (!g || (g.state !== "hoard" && g.state !== "loose") ||
-          (g.claimedBy >= 0 && g.claimedBy !== u.idx)) {
+      if (!g || (g.state !== "hoard" && g.state !== "loose")) {
         claimGold(u, null);
         decideTask(u);
         break;
@@ -3583,6 +3600,15 @@ function updateUnit(u, dt) {
             dist2XZ(u.x, u.z, pg.x, pg.z) < 0.243) {
           pg.state = "carried"; pg.carrier = u.idx; pg.claimedBy = -1;
           u.carry.push(pg.idx); u.targetGold = -1;
+          // shared targeters re-evaluate now, not next seek tick
+          for (var ti2 = 0; ti2 < units.length; ti2++) {
+            var tu = units[ti2];
+            if (tu.active && tu !== u && tu.targetGold === pg.idx &&
+                (tu.state === "seek" || tu.state === "pickup")) {
+              tu.targetGold = -1;
+              decideTask(tu);
+            }
+          }
           AudioSys.pickup();
           burst(pg.x, pg.y + 0.05, pg.z, 5, 0.3, 0.4, [0xffd34d, 0xfff3b0], 0.4, 0.3);
           recountGold();
@@ -3639,7 +3665,7 @@ function updateUnit(u, dt) {
       } else {
         // nobody to buff: levitate a gold piece out personally
         if (u.supportT > 3.5) {
-          var gg = nearestGold(u, false);
+          var gg = nearestGold(u, false) || nearestGold(u, false, true);
           if (gg) { claimGold(u, gg); u.state = "seek"; u.stateT = 0; }
           else { u.exitPortal = chooseExitPortal(u); u.state = "flee"; u.stateT = 0; }
         } else {

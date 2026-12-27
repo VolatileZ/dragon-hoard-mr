@@ -4,6 +4,17 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.13 — 2026-12-27 12:09 AM ET (includes v1.12 prep, never pushed alone)
+
+- Diorama render targets 640x640/no-MSAA -> 768x768/2x MSAA
+  against shimmer at the seam.
+- Extra flowers/tufts right by the portal entrance; scatter now
+  starts at the threshold.
+- No unit shadows anywhere.
+- Shared gold targeting: when every piece is claimed, raiders
+  race for a claimed piece instead of bouncing back out; when a
+  piece is picked up, everyone targeting it re-evaluates at once.
+
 ## v1.11 — 2026-12-26 11:54 PM ET (5fb2587)
 
 - Solid-white raiders in the portal: diorama clones captured

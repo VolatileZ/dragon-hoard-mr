@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-26 (v1.11 live, pushed as 5fb2587). This file describes the game as it
+Last updated: 2026-12-27 (v1.13, includes unpushed v1.12 prep). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -67,7 +67,8 @@ stragglers fleeing so a wave can never soft-lock.
   No trees, no fog (both removed v1.11: trees weren't noticeable
   through the low window; fog washed raiders white). The clearing
   is grass, a dirt path, bushes, rocks, flowers and grass tufts
-  on the green only, never on the path. Rendered in stereo: per portal and per eye from a virtual
+  on the green only, never on the path, with extra density right
+  by the entrance. No unit shadows anywhere. Rendered in stereo: per portal and per eye from a virtual
   camera at that eye's pose, sampled projectively by the disc, so
   parallax and binocular depth are real. Raiders spawn in the
   clearing (~0.7-0.9m deep), visible staging through the window,
@@ -79,7 +80,8 @@ stragglers fleeing so a wave can never soft-lock.
   Crossing slices seamlessly at the portal plane (per-instance clip
   attributes; no boundary graphics). No shooting into their world:
   clearing-side/crossing raiders are unreachable by flame, blast and
-  fireball. Perf: 640x640 targets, portals behind the head skipped,
+  fireball. Perf: 768x768 targets with 2x MSAA (640/no-MSAA shimmered),
+  portals behind the head skipped,
   half-rate dioramas at the lowest quality level. Diorama renders
   must run with `renderer.xr.enabled = false`: while presenting,
   three.js `render()` substitutes the XR eye cameras for the
