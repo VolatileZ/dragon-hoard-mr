@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.7";
-var BUILD_TIMESTAMP = "2026-12-26 11:24 PM ET";
+var BUILD_VERSION = "v1.8";
+var BUILD_TIMESTAMP = "2026-12-26 11:31 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2892,9 +2892,17 @@ function renderPortalDioramas() {
   } else {
     eyes = [camera, camera];
   }
-  camera.updateMatrixWorld();
-  camera.getWorldDirection(_headFwd);
+  eyes[0].updateMatrixWorld();
+  eyes[0].getWorldDirection(_headFwd);
   var prevTarget = renderer.getRenderTarget();
+  /* CRITICAL: while XR is presenting, renderer.render() replaces
+     the passed camera with the XR eye cameras (three.js source:
+     xr.enabled && xr.isPresenting -> camera = xr.getCamera()).
+     Without disabling xr here, the diorama targets render the
+     forest from the player's head in room coordinates — solid
+     grass green. CubeCamera does the same dance. */
+  var prevXrEnabled = renderer.xr.enabled;
+  renderer.xr.enabled = false;
   for (var p = 0; p < 2; p++) {
     var portal = portals[p];
     // skip portals well behind the head (texture unseen this frame)
@@ -2935,6 +2943,7 @@ function renderPortalDioramas() {
     }
   }
   renderer.setRenderTarget(prevTarget);
+  renderer.xr.enabled = prevXrEnabled;
 }
 
 /* ---------------- game state ---------------- */

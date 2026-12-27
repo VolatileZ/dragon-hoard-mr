@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-26 (v1.7 live, pushed as 603070a). This file describes the game as it
+Last updated: 2026-12-26 (v1.8 prepared, awaiting push approval). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -74,7 +74,11 @@ stragglers fleeing so a wave can never soft-lock.
   attributes; no boundary graphics). No shooting into their world:
   forest-side/crossing raiders are unreachable by flame, blast and
   fireball. Perf: 640x640 targets, portals behind the head skipped,
-  half-rate dioramas at the lowest quality level.
+  half-rate dioramas at the lowest quality level. Diorama renders
+  must run with `renderer.xr.enabled = false`: while presenting,
+  three.js `render()` substitutes the XR eye cameras for the
+  passed camera, which rendered the forest from the player's head
+  (solid green disc, v1.7 bug).
 - Hoard: 30% of the way from room center toward the player, at least
   2ft from the player, else the room center. If a suitable table/desk
   top is right at that spot the pile goes on it; if blocked, nearest

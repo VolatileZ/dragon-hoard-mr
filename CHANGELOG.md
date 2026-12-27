@@ -4,6 +4,16 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.8 — 2026-12-26 11:31 PM ET (prepared, not yet pushed)
+
+- Fix solid-green portal discs: while XR is presenting, three.js
+  `renderer.render()` replaces the passed camera with the XR eye
+  cameras, so diorama render targets were rendering the forest
+  from the player's head in room coordinates. Diorama renders now
+  run with `renderer.xr.enabled = false` (same as CubeCamera),
+  restored after. Head-forward for the behind-head skip now comes
+  from the eye camera.
+
 ## v1.7 — 2026-12-26 11:24 PM ET (603070a)
 
 - Portal dioramas: each portal semicircle is now a stereo window
