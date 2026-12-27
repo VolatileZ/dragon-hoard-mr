@@ -107,7 +107,7 @@
 <canvas id="gl"></canvas>
 <button id="debugBtn" aria-pressed="false" title="Toggle room-geometry debug overlays (D)">Room debug: off</button>
 <div id="debugPanel" aria-live="polite"></div>
-<div class="plate" id="buildInfo">v1.3</div>
+<div class="plate" id="buildInfo">v1.4</div>
 <div class="plate" id="fpsCounter">— fps</div>
 
 <div class="hud" id="hud" style="display:none">
@@ -203,8 +203,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    Versioning (Michael, 2026-12-26): bump the minor version with
    every commit; bump the major version only when he says so.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v1.3";
-var BUILD_TIMESTAMP = "2026-12-26 10:00 PM ET";
+var BUILD_VERSION = "v1.4";
+var BUILD_TIMESTAMP = "2026-12-26 10:07 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -4810,17 +4810,22 @@ function processRoomMapping(frame) {
         if (!verts.length || !idx.length || verts.length > 900000) return;
         if (!rec) { rec = {}; room.meshRecords.set(mesh, rec); }
         if (rec.overlay) { debugMeshGroup.remove(rec.overlay); disposeDebugChildren(rec.overlay); }
-        if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); }
+        if (rec.occluder) { scene.remove(rec.occluder); rec.occluder.geometry.dispose(); rec.occluder = null; }
         var geo = new THREE.BufferGeometry();
         geo.setAttribute("position",
           new THREE.BufferAttribute(new Float32Array(verts), 3));
         geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
-        rec.occluder = new THREE.Mesh(geo, occluderMat);
-        rec.occluder.matrixAutoUpdate = false;
-        rec.occluder.matrix.fromArray(pose.transform.matrix);
-        rec.occluder.renderOrder = -1;   // depth first: furniture hides raiders
-        rec.occluder.frustumCulled = false;
-        scene.add(rec.occluder);
+        // Occlusion: labeled object meshes (table, couch, ...) hide
+        // raiders behind them; the global white mesh does NOT occlude
+        // (Michael, v1.4) — it remains only for debug overlay + AABB.
+        if (label !== "global mesh") {
+          rec.occluder = new THREE.Mesh(geo, occluderMat);
+          rec.occluder.matrixAutoUpdate = false;
+          rec.occluder.matrix.fromArray(pose.transform.matrix);
+          rec.occluder.renderOrder = -1;   // depth first: furniture hides raiders
+          rec.occluder.frustumCulled = false;
+          scene.add(rec.occluder);
+        }
         // transparent debug twin: fill + wireframe, color by label
         var col = labelColor(label, null);
         var fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: col,

@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design & State
 
-Last updated: 2026-12-26 (night, v1.3 prepared, awaiting Michael's push approval; read this first in any new thread)
+Last updated: 2026-12-26 (night, v1.4 prepared, awaiting Michael's push approval; read this first in any new thread)
 
 ## The game
 
@@ -126,9 +126,11 @@ in play.
 - Planes do gameplay work: floor outline, wall segments, furniture
   colliders. Object meshes contribute bounding-box colliders only.
   White/global mesh is ignored for placement, pathing and collision
-  decisions; mesh triangles remain a depth-only occluder (raiders
-  hidden behind real furniture) and per-object meshes are one source
-  of furniture bounding boxes. Michael approved this split 2026-12-26.
+  decisions and, since v1.4, does not occlude either (debug overlay
+  + AABB fallback only). Labeled object meshes still occlude
+  (depth-only, raiders hidden behind real furniture) and are one
+  source of furniture bounding boxes; wall/furniture-top plane
+  polygons also occlude. Michael directed this split 2026-12-26.
 - The headset may hand the page geometry from multiple scanned rooms
   (Space Setup keeps up to 15; WebXR exposes no room ID / active-room
   flag). Filter by player containment: center AND placement outline
@@ -182,7 +184,7 @@ Offline verification: JS syntax check; extracted-logic tests for
 two-room center/30%/center-default, 30% spot, blocked-nudge 2ft
 minimum, tabletop pile.
 
-## v1.3 (prepared 2026-12-26 10:00 PM ET, NOT yet pushed)
+## v1.3 (2026-12-26 10:00 PM ET, pushed as 96fd242, live verified)
 
 1. Portals 10% bigger than d48f32f: dome radius 0.2475m -> 0.27225m
    (still ~45% smaller than v1's 0.495m); staging, exit, mouth-probe,
@@ -201,6 +203,16 @@ minimum, tabletop pile.
 Versioning (Michael, 2026-12-26): bump the minor version with every
 commit; bump the major version only when he says so. Each build's
 label carries its build timestamp in Eastern Time.
+
+## v1.4 (prepared 2026-12-26 10:07 PM ET, NOT yet pushed)
+
+- Global white mesh no longer occludes: detected meshes labeled
+  "global mesh" get no depth-only occluder. Labeled object meshes
+  (and any non-global object mesh) still occlude; wall/furniture-top
+  plane occluders unchanged. Global mesh still feeds the debug
+  overlay and the no-floor-plane AABB fallback. Placement, pathing
+  and collision unchanged. Expected effect: raiders/gold visible
+  through geometry only the global mesh covered; slight GPU saving.
 
 ## Process rules (Michael, 2026-12-26 — binding)
 
