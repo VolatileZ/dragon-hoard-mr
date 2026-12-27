@@ -45,13 +45,13 @@ check("menu has Game section then Debug section, in order", () => {
     "[Game]", "dioramas",
     "[Debug]", "log", "gameObjects", "portalCandidates", "whiteMesh",
     "roomGeometry",
-    "frameMetrics", "resetRoom",
+    "frameMetrics",
   ]);
 });
 
 check("menu height matches its items", () => {
   const expected = ctx.DEBUG_MENU_PAD * 2 +
-    2 * ctx.DEBUG_MENU_SECTION_H + 8 * ctx.DEBUG_MENU_ROW_H;
+    2 * ctx.DEBUG_MENU_SECTION_H + 7 * ctx.DEBUG_MENU_ROW_H;
   assert.strictEqual(ctx.DEBUG_MENU_H, expected);
 });
 
@@ -78,7 +78,7 @@ check("dbgOpt defaults: dioramas + room geometry on, rest off", () => {
   eqJson(dbgOpt, {
     dioramas: true, log: false, gameObjects: false,
     portalCandidates: false, whiteMesh: false, roomGeometry: true,
-    frameMetrics: false, resetRoom: false,
+    frameMetrics: false,
   });
   // every menu toggle has a default, and vice versa
   eqJson(
@@ -323,12 +323,6 @@ check("tall furniture not filtered/classified ceiling (v2.10 shelf)", () => {
   assert(!html.includes("top > 1.9"));
   assert(html.includes("shelf|storage|cabinet"));
   assert(html.includes("(e.top - (e.bottom || 0)) * 100"));
-});
-
-check("small-on-top merge guard + reset room action (v2.11)", () => {
-  assert(html.includes("areaRatioSmall >= 0.25 || compat"));
-  assert(html.includes("function resetRoomModel()"));
-  assert(html.includes('key === "resetRoom"'));
 });
 
 check("build label is a v<major>.<minor> version", () => {

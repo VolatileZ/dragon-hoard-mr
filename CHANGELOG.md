@@ -5,6 +5,14 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.12 — 2026-12-27 11:15 AM ET
+
+- Revert of v2.11 (small-on-top merge guard + Reset room model):
+  headset test showed desk body no longer merging (missing
+  collisions) and reset-as-toggle was awkward. Back to exact
+  v2.10 behavior; Michael will delete the monitor in Space Setup
+  as workaround for the monitor/desk merge.
+
 ## v2.11 — 2026-12-27 11:06 AM ET (fa51981)
 
 - Small-on-top merge guard: centroid containment no longer merges

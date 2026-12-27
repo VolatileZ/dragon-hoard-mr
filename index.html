@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.11";
-var BUILD_TIMESTAMP = "2026-12-27 11:06 AM ET";
+var BUILD_VERSION = "v2.12";
+var BUILD_TIMESTAMP = "2026-12-27 11:15 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -1248,8 +1248,7 @@ var dbgOpt = {
   portalCandidates: false, // Debug: every portal candidate considered
   whiteMesh: false,      // Debug: global ("white") mesh overlay
   roomGeometry: true,    // Debug: floor/walls/doors/objects overlays
-  frameMetrics: false,   // Debug: frame-metrics placeholder window
-  resetRoom: false       // Debug: momentary action, not a toggle
+  frameMetrics: false    // Debug: frame-metrics placeholder window
 };
 /* Overlay groups, split so each Debug toggle is a visibility flag:
    static+plane+object-mesh = room geometry; white mesh alone;
@@ -1876,8 +1875,7 @@ var DEBUG_TOGGLES = [
   { key: "portalCandidates", label: "Portal candidates", section: "Debug" },
   { key: "whiteMesh",    label: "White mesh",      section: "Debug" },
   { key: "roomGeometry", label: "Room geometry",   section: "Debug" },
-  { key: "frameMetrics", label: "Frame metrics",   section: "Debug" },
-  { key: "resetRoom",    label: "Reset room model", section: "Debug" }
+  { key: "frameMetrics", label: "Frame metrics",   section: "Debug" }
 ];
 var DEBUG_MENU_W = 520, DEBUG_MENU_PAD = 16;
 var DEBUG_MENU_SECTION_H = 44, DEBUG_MENU_ROW_H = 64;
@@ -2102,36 +2100,7 @@ function updateDebugUiVisibility() {
     frameMetricsEl.style.top = "";
   }
 }
-function resetRoomModel() {
-  // Re-run startup sequencing inside the session (page reload
-  // would end XR): clear records/entities/walls, re-enter the
-  // loading gate + placement. Stream re-population is live, not
-  // cold-start, but derivation/merge/placement fully re-run.
-  clearRoomRecords();
-  layout.obstacles = [];
-  xrState.layoutPlaced = false;
-  xrState.planesSeen = 0; xrState.meshesSeen = 0;
-  xrState.floorFound = false; xrState.furnitureFound = 0;
-  xrState.startedAtMs = performance.now();
-  xrState.lastGeomCount = -1;
-  xrState.geomCountStableSinceMs = xrState.startedAtMs;
-  room.modelDirty = false;
-  room.lastRebuildMs = 0;
-  room.source = "waiting";
-  room.captureRequested = false;
-  room.geometryAtMs = 0;
-  room.note = "room model reset from debug menu; re-collecting…";
-  xrFramesWaited = 0;
-  rebuildDebugStatic();
-  if (debugOn) drawDebugPanel();
-}
 function setDebugToggle(key, value) {
-  if (key === "resetRoom") {
-    dbgOpt.resetRoom = false;   // momentary action
-    resetRoomModel();
-    drawDebugMenu();
-    return;
-  }
   dbgOpt[key] = value !== undefined ? !!value : !dbgOpt[key];
   applyDebugGroupVisibility();
   if (key === "dioramas") applyPortalDioramaToggle();
@@ -6819,14 +6788,8 @@ function rebuildRoomModel() {
       var inter = ix * iz;
       var minArea = Math.min(partArea(part), partArea(ep));
       var overlap = minArea > 0 ? inter / minArea : 0;
-      var areaRatioSmall = minArea / Math.max(0.01,
-        Math.max(partArea(part), partArea(ep)));
-      if ((obstacleContains(ep, part.cx, part.cz, 0.10) ||
-           obstacleContains(part, ep.cx, ep.cz, 0.10)) &&
-          (areaRatioSmall >= 0.25 || compat)) {
-        // Containment alone must not merge a small object sitting
-        // on a big one (monitor on desk: ratio ~0.05-0.10, labels
-        // differ) — it becomes its own entity with its own height.
+      if (obstacleContains(ep, part.cx, part.cz, 0.10) ||
+          obstacleContains(part, ep.cx, ep.cz, 0.10)) {
         score = Math.max(score, 2 + overlap);
       } else if (overlap > 0.35) {
         score = Math.max(score, 1 + overlap);
