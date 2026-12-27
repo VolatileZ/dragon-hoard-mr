@@ -4,6 +4,13 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v1.9 — 2026-12-26 11:37 PM ET (prepared, not yet pushed)
+
+- Both portal domes/outlines now the same blue (cyan/violet remain
+  debug-only beacon colors). Dome alpha roughly halved and additive
+  brightness cut so it no longer blows out the forest rendering;
+  ground ring and outline emissive softened to match.
+
 ## v1.8 — 2026-12-26 11:31 PM ET (177a7a1)
 
 - Fix solid-green portal discs: while XR is presenting, three.js
