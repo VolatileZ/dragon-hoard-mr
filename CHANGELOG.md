@@ -5,6 +5,11 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.16 — 2026-12-27 11:59 AM ET
+
+- Wall panel canvas 512x256 -> 512x340 with respaced states;
+  end-game summary text + prompt fit with buffer (was cut off).
+
 ## v2.15 — 2026-12-27 11:53 AM ET
 
 - Unified wall panel: loading (provisional float until placement,

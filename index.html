@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.15";
-var BUILD_TIMESTAMP = "2026-12-27 11:53 AM ET";
+var BUILD_VERSION = "v2.16";
+var BUILD_TIMESTAMP = "2026-12-27 11:59 AM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2331,9 +2331,9 @@ camera.add(previewDragon);
    the room; now it is a flat panel mounted on the wall directly in
    front of the player (see positionHudOnWall), sized by distance so
    it stays readable without looming. */
-var hudCanvas = document.createElement("canvas"); hudCanvas.width = 512; hudCanvas.height = 256;
+var hudCanvas = document.createElement("canvas"); hudCanvas.width = 512; hudCanvas.height = 340;
 var hudTex = new THREE.CanvasTexture(hudCanvas); hudTex.colorSpace = THREE.SRGBColorSpace;
-var hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 256 / 512),
+var hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 340 / 512),
   new THREE.MeshBasicMaterial({ map: hudTex, transparent: true,
     depthWrite: false, opacity: 0.96 }));
 hudMesh.renderOrder = 15; hudMesh.visible = false; hudMesh.frustumCulled = false;
@@ -2605,31 +2605,31 @@ var hudDirty = true;
 function drawWorldHud() {
   // Unified wall panel (v2.15): loading, ready, playing, end.
   var g = hudCanvas.getContext("2d");
-  g.clearRect(0, 0, 512, 256);
+  g.clearRect(0, 0, 512, 340);
   g.fillStyle = "rgba(24,12,6,0.82)";
-  g.beginPath(); g.roundRect(6, 6, 500, 244, 22); g.fill();
+  g.beginPath(); g.roundRect(6, 6, 500, 328, 22); g.fill();
   g.strokeStyle = "rgba(255,183,77,0.75)"; g.lineWidth = 3; g.stroke();
   g.textAlign = "center"; g.textBaseline = "middle";
   if (G.mode === "loading") {
     g.fillStyle = "#ffd34d"; g.font = "bold 52px Georgia, serif";
     var dots = ".".repeat(1 + Math.floor(G.time * 2) % 3);
-    g.fillText("Loading" + dots, 256, 72);
+    g.fillText("Loading" + dots, 256, 88);
     g.strokeStyle = "rgba(255,183,77,0.25)"; g.lineWidth = 9;
-    g.beginPath(); g.arc(256, 150, 30, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(256, 185, 30, 0, Math.PI * 2); g.stroke();
     g.strokeStyle = "#ffb74d";
     var a0 = G.time * 4;
-    g.beginPath(); g.arc(256, 150, 30, a0, a0 + Math.PI * 1.2); g.stroke();
+    g.beginPath(); g.arc(256, 185, 30, a0, a0 + Math.PI * 1.2); g.stroke();
     g.font = "28px sans-serif"; g.fillStyle = "#f0dfc2";
-    g.fillText("reading your room…", 256, 215);
+    g.fillText("reading your room…", 256, 262);
   } else if (G.mode === "over") {
     g.fillStyle = "#ffd34d"; g.font = "bold 44px Georgia, serif";
-    g.fillText(G.endTitle || "", 256, 52);
+    g.fillText(G.endTitle || "", 256, 56);
     g.fillStyle = "#ffe082"; g.font = "32px Georgia, serif";
-    g.fillText(G.endScore || "", 256, 108);
+    g.fillText(G.endScore || "", 256, 116);
     g.fillStyle = "#f0dfc2"; g.font = "26px sans-serif";
-    wrapCanvasText(g, G.endText || "", 256, 150, 450, 32);
+    wrapCanvasText(g, G.endText || "", 256, 162, 440, 34);
     g.fillStyle = "#ffb74d"; g.font = "bold 30px sans-serif";
-    g.fillText("Pull the trigger to defend again", 256, 222);
+    g.fillText("Pull the trigger to defend again", 256, 300);
   } else {
     g.fillStyle = "#ffd34d"; g.font = "bold 42px Georgia, serif";
     g.fillText(G.goldKept + " gold kept · " + G.goldStolen + " stolen", 256, 52);
@@ -2642,7 +2642,7 @@ function drawWorldHud() {
     g.fillRect(106, 122, 300 * clamp(G.breath / CFG.breathMax, 0, 1), 14);
     if (G.mode === "ready") {
       g.fillStyle = "#ffb74d"; g.font = "bold 34px sans-serif";
-      g.fillText("Pull the trigger to begin", 256, 195);
+      g.fillText("Pull the trigger to begin", 256, 215);
     }
   }
   hudTex.needsUpdate = true;
