@@ -5,6 +5,11 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v2.17 — 2026-12-27 12:04 PM ET
+
+- End score split into two lines (gold kept / raiders vaporized);
+  fitCanvasText auto-shrinks font until line fits frame width.
+
 ## v2.16 — 2026-12-27 11:59 AM ET
 
 - Wall panel canvas 512x256 -> 512x340 with respaced states;

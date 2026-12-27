@@ -241,8 +241,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v2.16";
-var BUILD_TIMESTAMP = "2026-12-27 11:59 AM ET";
+var BUILD_VERSION = "v2.17";
+var BUILD_TIMESTAMP = "2026-12-27 12:04 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -2602,6 +2602,15 @@ function positionHudOnWall(pos, fwd) {
   return anchored;
 }
 var hudDirty = true;
+function fitCanvasText(g, text, cx, y, maxWidth, baseSize, family) {
+  var size = baseSize;
+  g.font = size + "px " + family;
+  while (g.measureText(text).width > maxWidth && size > 16) {
+    size -= 2;
+    g.font = size + "px " + family;
+  }
+  g.fillText(text, cx, y);
+}
 function drawWorldHud() {
   // Unified wall panel (v2.15): loading, ready, playing, end.
   var g = hudCanvas.getContext("2d");
@@ -2625,9 +2634,12 @@ function drawWorldHud() {
     g.fillStyle = "#ffd34d"; g.font = "bold 44px Georgia, serif";
     g.fillText(G.endTitle || "", 256, 56);
     g.fillStyle = "#ffe082"; g.font = "32px Georgia, serif";
-    g.fillText(G.endScore || "", 256, 116);
+    var scoreParts = (G.endScore || "").split(" · ");
+    for (var sp = 0; sp < scoreParts.length; sp++) {
+      fitCanvasText(g, scoreParts[sp], 256, 104 + sp * 40, 440, 32, "Georgia, serif");
+    }
     g.fillStyle = "#f0dfc2"; g.font = "26px sans-serif";
-    wrapCanvasText(g, G.endText || "", 256, 162, 440, 34);
+    wrapCanvasText(g, G.endText || "", 256, 196, 440, 34);
     g.fillStyle = "#ffb74d"; g.font = "bold 30px sans-serif";
     g.fillText("Pull the trigger to defend again", 256, 300);
   } else {
