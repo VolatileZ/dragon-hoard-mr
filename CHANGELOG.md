@@ -4,7 +4,7 @@ Newest first. Versions: minor bump every game commit, major bump only
 when Michael says so (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
-## v1.9 — 2026-12-26 11:37 PM ET (prepared, not yet pushed)
+## v1.9 — 2026-12-26 11:37 PM ET (2911c6a)
 
 - Both portal domes/outlines now the same blue (cyan/violet remain
   debug-only beacon colors). Dome alpha roughly halved and additive
