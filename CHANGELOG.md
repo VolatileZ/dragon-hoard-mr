@@ -5,6 +5,11 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.8 — 2026-12-27 4:17 PM ET
+
+- Primary 9/s -> 7.5/s; flame cost 3 -> 4.13 so continuous fire
+  net-drains the 100 breath pool over ~20s (regen 26/s).
+
 ## v3.7 — 2026-12-27 2:32 PM ET
 
 - Primary rapid fire 6/s -> 9/s; fireball charge 3s -> 2s.
