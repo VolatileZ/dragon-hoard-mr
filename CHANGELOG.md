@@ -5,6 +5,12 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.9 — 2026-12-27 6:04 PM ET
+
+- Unit separation steering: soft push within per-unit radius
+  (0.34 x height, conservative), active from emerge (incl. portal
+  shield), not while staging in the diorama.
+
 ## v3.8 — 2026-12-27 4:17 PM ET
 
 - Primary 9/s -> 7.5/s; flame cost 3 -> 4.13 so continuous fire

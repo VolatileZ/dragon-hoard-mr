@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.8";
-var BUILD_TIMESTAMP = "2026-12-27 4:17 PM ET";
+var BUILD_VERSION = "v3.9";
+var BUILD_TIMESTAMP = "2026-12-27 6:04 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -4192,6 +4192,28 @@ function steerToward(u, tx, tz, speed, dt) {
       var tangSign = Math.sign(dx * btx + dz * btz) || 1;
       dvx += btx * bPush * 0.5 * tangSign;
       dvz += btz * bPush * 0.5 * tangSign;
+    }
+  }
+  // unit separation (v3.9): soft push, per-unit radius from
+  // height, conservative (smaller than visuals) so crowds still
+  // reach gold. Active from emerge onward (incl. portal shield),
+  // not while staging inside the diorama.
+  if (u.state !== "staging" && u.state !== "attract") {
+    var myR = u.h * 0.34;
+    for (var ui = 0; ui < units.length; ui++) {
+      var o2 = units[ui];
+      if (o2 === u || !o2.active) continue;
+      if (o2.state === "staging" || o2.state === "attract" ||
+          o2.state === "idle") continue;
+      if (Math.abs(o2.y - u.y) > 0.25) continue;
+      var sx = u.x - o2.x, sz = u.z - o2.z;
+      var sd2 = sx * sx + sz * sz;
+      var pairR = myR + o2.h * 0.34;
+      if (sd2 >= pairR * pairR || sd2 < 1e-8) continue;
+      var sd = Math.sqrt(sd2);
+      var push2 = (1 - sd / pairR) * sp * 1.15;
+      dvx += (sx / sd) * push2;
+      dvz += (sz / sd) * push2;
     }
   }
   var accel = 5.85;
