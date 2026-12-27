@@ -12,14 +12,18 @@ them. Design lives in GAME_DESIGN.md, history in CHANGELOG.md.
 - Before any commit/push permission request, first send Michael a
   message listing what changed and what is in the build, and wait for
   his go-ahead; only then trigger the push (and its permission card).
-  (Doc-only commits Michael has pre-approved in principle still get
-  reported in the same message flow.)
+  Exception: doc-only changes don't need permission — just make them,
+  push, and report what changed. No version bump for doc-only commits.
 - One change at a time where practical; Michael may explicitly batch.
 - Never regress world-locked behavior.
 - Two failed fixes on the same issue → stop and reassess.
 - Michael flips the GitHub Pages source branch himself. No subfolder
   deploys. Work on `main` unless he directs otherwise.
 - MR only: no developer accounts, no sideloading, no VR fallback.
+- Docs and code stay in sync, always: a change isn't done until
+  GAME_DESIGN.md / CHANGELOG.md (and README/DEVELOPMENT if affected)
+  match the shipped game. If a doc and the code disagree, treat it
+  as a bug and fix whichever is wrong.
 
 ## The build-request ritual
 
@@ -37,7 +41,7 @@ push/deploy a new version.
 - Build label upper-left shows version + build timestamp in Eastern
   Time. FPS counter upper-right. Both always visible, 2D and MR.
 - Doc-only commits don't bump the game version (the label describes
-  the game build). *(Proposed by Kit 2026-12-26; Michael to confirm.)*
+  the game build; Michael confirmed 2026-12-26).
 
 ## Testing & verification
 
@@ -60,3 +64,12 @@ push/deploy a new version.
   intervening commit.
 - Local source: `~/workspace/dragon-host/repo` on Kit's machine;
   design doc mirrored at `~/workspace/projects/dragon-hoard-mr/`.
+
+## Sessions & context
+
+- If the conversation context is getting too large or contradictory
+  (stale claims, repeated corrections, compaction losing the thread),
+  Kit should suggest starting a fresh session rather than pushing on
+  with polluted context. The repo docs are the handoff: a new session
+  reads GAME_DESIGN.md + DEVELOPMENT.md + CHANGELOG.md and is current.
+  Suggesting is Kit's job; deciding is Michael's.
