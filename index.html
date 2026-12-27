@@ -202,17 +202,19 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
 var WS = 0.9;
 var CFG = {
   maxUnits: 56, goldCount: 30, wavesTotal: 6,
-  portalRadius: 0.495,              // shield dome radius (was 0.55)
+  portalRadius: 0.2475,             // shield dome radius (50% smaller than v1's 0.495)
   breathMax: 100, flameCost: 3, fireballCost: 20, breathRegen: 26, // per sec, generous
   holdMs: 500, flameSpeed: 13.5, fireballSpeed: 4.86, fireballGrav: -3.24,
   blastRadius: 0.351,               // explosion radius (was 0.39)
   flameRange: 9
 };
+/* Unit heights are 10% smaller than v1 (pose, hitbox and carried-gold
+   offsets all derive from h). Speeds unchanged: smaller, not slower. */
 var TYPES = {
-  cutpurse: { h: 0.114, hp: 1, speed: 0.414, carrySpeed: 0.324, mass: 0.7, body: 0x3d5a45, trim: 0x24382b },
-  knight:   { h: 0.171, hp: 3, speed: 0.270, carrySpeed: 0.234, mass: 1.6, body: 0xb8c2cc, trim: 0x8a2f3a },
-  wizard:   { h: 0.160, hp: 2, speed: 0.324, carrySpeed: 0.243, mass: 0.9, body: 0x2e4a9e, trim: 0xf2c94c },
-  dwarf:    { h: 0.126, hp: 2, speed: 0.333, carrySpeed: 0.288, mass: 1.3, body: 0x8a5a2b, trim: 0xd97b2f }
+  cutpurse: { h: 0.103, hp: 1, speed: 0.414, carrySpeed: 0.324, mass: 0.7, body: 0x3d5a45, trim: 0x24382b },
+  knight:   { h: 0.154, hp: 3, speed: 0.270, carrySpeed: 0.234, mass: 1.6, body: 0xb8c2cc, trim: 0x8a2f3a },
+  wizard:   { h: 0.144, hp: 2, speed: 0.324, carrySpeed: 0.243, mass: 0.9, body: 0x2e4a9e, trim: 0xf2c94c },
+  dwarf:    { h: 0.113, hp: 2, speed: 0.333, carrySpeed: 0.288, mass: 1.3, body: 0x8a5a2b, trim: 0xd97b2f }
 };
 
 /* ---------------- audio (synth, no assets) ---------------- */
@@ -334,7 +336,7 @@ var layout = {
   // debug drawing can never diverge from the placement logic (the old
   // bug: debug drew live values while placement used stale ones).
   roomCenter: new THREE.Vector3(0, 0, -0.55),
-  hoardExpected: new THREE.Vector3(0, 0, -0.55),  // center + 40% toward player
+  hoardExpected: new THREE.Vector3(0, 0, -0.55),  // center + 30% toward player (or center)
   hoardPlayer: new THREE.Vector3(0, 0, 2.75),     // player pos at placement
   hoardCenterSource: "preview",
   // portal centers sit ON a wall/boundary; portalDirs point into the room
@@ -527,7 +529,7 @@ function makePortal(color) {
     new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide }));
   disc.position.z = 0.015; disc.renderOrder = 7; grp.add(disc);
   var ring = new THREE.Mesh(
-    new THREE.TorusGeometry(CFG.portalRadius * 0.96, 0.0144, 8, 44, Math.PI),
+    new THREE.TorusGeometry(CFG.portalRadius * 0.96, 0.0072, 8, 44, Math.PI),
     new THREE.MeshStandardMaterial({ color: 0x2a2a33, emissive: color, emissiveIntensity: 1.4,
       roughness: 0.4, metalness: 0.6 }));
   ring.position.z = 0.025; grp.add(ring);
@@ -727,7 +729,7 @@ function portalWallClear(px, pz, inx, inz, hoard, playerPos) {
     if (segmentCrossesWall(playerPos.x, playerPos.z,
         targets[i][0], targets[i][1], yLow, yHigh, 0.07)) return false;
   }
-  var ex = px + inx * (R + 0.31), ez = pz + inz * (R + 0.31);
+  var ex = px + inx * (R + 0.16), ez = pz + inz * (R + 0.16);
   if (segmentCrossesWall(ex, ez, hoard.x, hoard.z, yLow, yHigh, 0.07)) return false;
   // the dome itself must not be sliced by a wall through its footprint
   if (segmentCrossesWall(px + inx * 0.04, pz + inz * 0.04, ex, ez,
@@ -1233,7 +1235,7 @@ function rebuildDebugStatic() {
     // height, visible even if the portal ended up in another room.
     debugStaticGroup.add(debugTube(layout.portals[pi].x, fy, layout.portals[pi].z,
       layout.portals[pi].x, fy + 1.7, layout.portals[pi].z, 0.016, portalCols[pi]));
-    debugStaticGroup.add(debugSphere(layout.portals[pi].x, fy + 0.55,
+    debugStaticGroup.add(debugSphere(layout.portals[pi].x, fy + 0.30,
       layout.portals[pi].z, 0.10, portalCols[pi]));
   }
   if (typeof xrState !== "undefined" && xrState.playerPos) {
@@ -1500,6 +1502,65 @@ var hudMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 160 / 512),
 hudMesh.renderOrder = 15; hudMesh.visible = false; hudMesh.frustumCulled = false;
 scene.add(hudMesh);
 var hudSprite = hudMesh;   // legacy alias: visibility toggles use this name
+/* MR end-of-game summary: same title/score/text as the DOM end card,
+   on a panel in the middle of the room facing the player (DOM is not
+   visible in XR, so previously the game just silently stopped). */
+var endCanvas = document.createElement("canvas");
+endCanvas.width = 768; endCanvas.height = 512;
+var endTex = new THREE.CanvasTexture(endCanvas);
+endTex.colorSpace = THREE.SRGBColorSpace;
+var endPanel = new THREE.Mesh(new THREE.PlaneGeometry(1, 512 / 768),
+  new THREE.MeshBasicMaterial({ map: endTex, transparent: true,
+    depthWrite: false, opacity: 0.97 }));
+endPanel.renderOrder = 16; endPanel.visible = false;
+endPanel.frustumCulled = false; scene.add(endPanel);
+function wrapCanvasText(g, text, cx, y, maxWidth, lineHeight) {
+  var words = text.split(" "), line = "";
+  for (var i = 0; i < words.length; i++) {
+    var test = line ? line + " " + words[i] : words[i];
+    if (g.measureText(test).width > maxWidth && line) {
+      g.fillText(line, cx, y); y += lineHeight; line = words[i];
+    } else line = test;
+  }
+  if (line) { g.fillText(line, cx, y); y += lineHeight; }
+  return y;
+}
+function showEndPanel(title, score, text) {
+  var g = endCanvas.getContext("2d");
+  g.clearRect(0, 0, 768, 512);
+  g.fillStyle = "rgba(24,12,6,0.88)";
+  g.beginPath(); g.roundRect(10, 10, 748, 492, 30); g.fill();
+  g.strokeStyle = "rgba(255,183,77,0.85)"; g.lineWidth = 4; g.stroke();
+  g.textAlign = "center";
+  g.fillStyle = "#ffd34d"; g.font = "bold 64px Georgia, serif";
+  g.fillText(title, 384, 108);
+  g.fillStyle = "#ffe082"; g.font = "40px Georgia, serif";
+  var y = wrapCanvasText(g, score, 384, 178, 660, 50);
+  g.fillStyle = "#f0dfc2"; g.font = "32px sans-serif";
+  y = wrapCanvasText(g, text, 384, y + 26, 640, 44);
+  g.fillStyle = "#ffb74d"; g.font = "bold 34px sans-serif";
+  g.fillText("Pull the trigger to defend again", 384, 462);
+  endTex.needsUpdate = true;
+  // middle of the room, facing the player; if the player is standing
+  // near the center, push the panel out to a readable distance
+  var player = (typeof xrState !== "undefined" && xrState.playerPos)
+    ? xrState.playerPos : camera.position;
+  var cx = layout.roomCenter.x, cz = layout.roomCenter.z;
+  var dx = cx - player.x, dz = cz - player.z;
+  var dist = Math.hypot(dx, dz);
+  if (dist < 0.9) {
+    var dl = dist || 1;
+    if (dist < 0.05) { dx = 0; dz = -1; dl = 1; }
+    cx = player.x + (dx / dl) * 0.9;
+    cz = player.z + (dz / dl) * 0.9;
+    dist = 0.9;
+  }
+  var width = clamp(dist * 0.42, 0.85, 1.35);
+  endPanel.scale.set(width, width, 1);
+  endPanel.position.set(cx, layout.floorY + 1.32, cz);
+  endPanel.lookAt(player.x, layout.floorY + 1.32, player.z);
+  endPanel.visible = true;
+}
 /* Mount the status panel flat on a wall in front of the player,
    COMPLETELY visible: the whole panel rectangle — not just its
    center — must fit on one wall span with margin, must not be
@@ -1822,12 +1883,37 @@ function updateBubbles(dt, time) {
 }
 
 /* ---------------- projectiles (pooled) ---------------- */
+/* Normal projectile: a small crisp fireball, not a fuzzy glow blob.
+   Solid pale core + animated shader shell + two tight flame cones
+   trailing behind (group +Z is travel direction; cones point -Z).
+   Only a small faint glow sprite remains. Hit radius is unchanged. */
 function makeFlameMesh() {
   var g = new THREE.Group();
-  var core = glowSprite(0xfff0b0, 0.144, 0.95); g.add(core);
-  var mid = glowSprite(0xff9a2e, 0.27, 0.75); g.add(mid);
-  var tail = glowSprite(0xff5a1e, 0.378, 0.4); tail.position.z = 0.09; g.add(tail);
+  var core = new THREE.Mesh(new THREE.SphereGeometry(0.015, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xfff3b0 }));
+  g.add(core);
+  var shellMat = new THREE.ShaderMaterial({
+    vertexShader: shieldShader.vertexShader, fragmentShader: shieldShader.fragmentShader,
+    uniforms: { uColor: { value: new THREE.Color(0xff7a1e) }, uTime: { value: 0 }, uPulse: { value: 0.9 } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  var shell = new THREE.Mesh(new THREE.SphereGeometry(0.026, 16, 12), shellMat);
+  shell.renderOrder = 9; g.add(shell);
+  function flameCone(r, len, color, opacity, z) {
+    var cone = new THREE.Mesh(new THREE.ConeGeometry(r, len, 12, 1, true),
+      new THREE.MeshBasicMaterial({ color: color, transparent: true,
+        opacity: opacity, depthWrite: false, side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending }));
+    cone.rotation.x = -Math.PI / 2;   // tip points -Z (behind)
+    cone.position.z = z; cone.renderOrder = 9; g.add(cone);
+    return cone;
+  }
+  var tailOuter = flameCone(0.020, 0.090, 0xff5a1e, 0.75, -0.055);
+  var tailInner = flameCone(0.012, 0.062, 0xff9a2e, 0.9, -0.042);
+  var glow = glowSprite(0xff8c3a, 0.085, 0.35); g.add(glow);
   g.visible = false; scene.add(g);
+  g.userData.shellMat = shellMat;
+  g.userData.tailOuter = tailOuter;
+  g.userData.tailInner = tailInner;
   return g;
 }
 function makeFireballMesh() {
@@ -2102,10 +2188,13 @@ function paintUnit(u) {
 /* pose one unit into the instanced slots (procedural animation) */
 function poseUnit(u, time) {
   var i = u.idx, h = u.h, w = u.w;
+  var deathK = u.state === "dying" ? clamp(u.stateT / DEATH_DUR, 0, 1) : 0;
+  if (deathK > 0) h *= 1 - 0.5 * deathK;   // fade by shrinking in place
   var fx = Math.sin(u.yaw), fz = Math.cos(u.yaw);       // forward
   var rx = Math.cos(u.yaw), rz = -Math.sin(u.yaw);      // right
   var speed2 = u.vx * u.vx + u.vz * u.vz;
-  var moving = speed2 > 0.002 && u.state !== "stunned" && u.state !== "launched";
+  var moving = speed2 > 0.002 && u.state !== "stunned" &&
+    u.state !== "launched" && u.state !== "dying";
   var runRate = u.type === "cutpurse" ? 11 : (u.type === "knight" ? 7.5 : 9);
   // phase advances on render-frame time (pose runs per frame, sim steps
   // may run 0-2x per frame), so the gait stays even at 60/72/90 Hz
@@ -2128,10 +2217,13 @@ function poseUnit(u, time) {
     bob = 0; baseY = u.y;
   } else if (u.state === "launched") {
     tumbleRx = u.tumble; tumbleRz = u.tumble * 0.6;
+  } else if (u.state === "dying") {
+    tumbleRx = -0.55 * deathK;   // slump backward while fading
+    bob = 0;
   } else if (u.state === "pickup") {
     lean = 0.55 * Math.sin(clamp(u.stateT / 0.45, 0, 1) * Math.PI);
   }
-  var cy = baseY + liftY;
+  var cy = baseY + liftY - deathK * u.h * 0.22;   // sink as it fades
   function P(slot, ox, oy, oz, prx, pry, prz, sx, sy, sz) {
     // local offset (right, up, forward) -> world; part pitch/roll in unit frame
     var wx = u.x + rx * ox + fx * oz;
@@ -2336,7 +2428,9 @@ function groundYAt(x, z, fromY) {
 }
 function activeUnits() {
   var n = 0;
-  for (var i = 0; i < units.length; i++) if (units[i].active) n++;
+  // dying units are visual only: they must not hold up wave end
+  for (var i = 0; i < units.length; i++)
+    if (units[i].active && units[i].state !== "dying") n++;
   return n;
 }
 function spawnUnit(type, portalIdx, stagingDelay) {
@@ -2353,26 +2447,26 @@ function spawnUnit(type, portalIdx, stagingDelay) {
     u.vx = u.vy = u.vz = 0; u.supportT = 0; u.retargetT = rand(0, 0.3);
     // size variation: mostly 5-8in, rare tiny cutpurse / big knight
     u.h = T.h * rand(0.92, 1.10);
-    if (type === "cutpurse" && Math.random() < 0.12) u.h = rand(0.074, 0.09);   // tiny scout
-    if (type === "knight" && Math.random() < 0.15) u.h = rand(0.216, 0.261);   // big brute
+    if (type === "cutpurse" && Math.random() < 0.12) u.h = rand(0.067, 0.081);  // tiny scout
+    if (type === "knight" && Math.random() < 0.15) u.h = rand(0.194, 0.235);   // big brute
     u.w = type === "dwarf" ? 1.45 : (type === "knight" ? 1.18 : 1.0);
     var p = layout.portals[portalIdx];
     var dir = layout.portalDirs[portalIdx];
     // emerge from the semicircular portal on the wall: just inside the
     // dome, offset along the wall, visible there while staging
-    var lat = rand(-0.135, 0.135);
-    u.x = p.x + dir.x * 0.081 - dir.z * lat;
-    u.z = p.z + dir.z * 0.081 + dir.x * lat;
-    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.09, 0.04);
+    var lat = rand(-0.068, 0.068);
+    u.x = p.x + dir.x * 0.041 - dir.z * lat;
+    u.z = p.z + dir.z * 0.041 + dir.x * lat;
+    var spawnPt = clampPointToRoom({ x: u.x, z: u.z }, 0.045, 0.04);
     u.x = spawnPt.x; u.z = spawnPt.z;
     u.y = layout.floorY;
     // exit point: fan out through the dome's floor perimeter, staying
     // within the room-side hemisphere
     var baseAng = Math.atan2(dir.x, dir.z);
     var exitAng = baseAng + rand(-0.75, 0.75);
-    u.exitX = p.x + Math.sin(exitAng) * (CFG.portalRadius + 0.306);
-    u.exitZ = p.z + Math.cos(exitAng) * (CFG.portalRadius + 0.306);
-    var exitPt = clampPointToRoom({ x: u.exitX, z: u.exitZ }, 0.11, 0.09);
+    u.exitX = p.x + Math.sin(exitAng) * (CFG.portalRadius + 0.153);
+    u.exitZ = p.z + Math.cos(exitAng) * (CFG.portalRadius + 0.153);
+    var exitPt = clampPointToRoom({ x: u.exitX, z: u.exitZ }, 0.055, 0.09);
     u.exitX = exitPt.x; u.exitZ = exitPt.z;
     u.yaw = exitAng;
     u.lastX = u.x; u.lastZ = u.z; u.stuckT = 0; u.pathUntil = 0;
@@ -2483,6 +2577,7 @@ function startWave(wave) {
   hudDirty = true; updateHudDom();
 }
 function startGame() {
+  endPanel.visible = false;
   for (var i = 0; i < units.length; i++) if (units[i].active) deactivateUnit(units[i]);
   for (var p = 0; p < projectiles.length; p++) { projectiles[p].active = false; projectiles[p].mesh.visible = false; }
   for (var f = 0; f < fireballs.length; f++) { fireballs[f].active = false; fireballs[f].mesh.visible = false; }
@@ -2502,6 +2597,7 @@ function startGame() {
 }
 function endGame(won) {
   G.mode = "over";
+  G.endedAt = G.time;   // restart guard: no accidental instant restart
   var secs = Math.round(G.time - G.startedAt);
   var mins = Math.floor(secs / 60), s = secs % 60;
   document.getElementById("endTitle").textContent = won ? "The hoard endures!" : "The hoard is empty…";
@@ -2515,6 +2611,11 @@ function endGame(won) {
       ". Tip: stop carriers early — gold dropped near a portal is gold half-stolen, " +
       "and fireballs turn a crowd into bowling pins.";
   document.getElementById("endCard").style.display = "block";
+  if (G.inXR) {
+    showEndPanel(document.getElementById("endTitle").textContent,
+      document.getElementById("endScore").textContent,
+      document.getElementById("endText").textContent);
+  }
   document.getElementById("triggerBtn").style.display = "none";
   showBanner(won ? "Victory!" : "Hoard lost");
   if (won) AudioSys.wave(); else AudioSys.escape();
@@ -2550,15 +2651,26 @@ function spawnAttract() {
 }
 
 /* ---------------- damage / stun / launch ---------------- */
+/* Death: fade in place over ~1.15s amid sparkles instead of vanishing
+   instantly. The unit is out of play from the first frame (gold
+   dropped, not targetable/hittable, not counted for wave end); only
+   the shrinking, sinking, sparkle-wreathed body lingers. */
+var DEATH_DUR = 1.15;
 function vaporizeUnit(u) {
+  if (u.state === "dying") return;
   dropCarriedGold(u, 0.5);
-  burst(u.x, u.y + u.h * 0.55, u.z, 17, 0.6, 0.65, FLAME_COLORS, 1.4, 0.3);
-  burst(u.x, u.y + u.h * 0.55, u.z, 6, 0.3, 0.9, [0x9a9a9a, 0x6a6a6a], 0.9, 0.2);
+  if (u.targetGold >= 0 && gold[u.targetGold].claimedBy === u.idx) {
+    gold[u.targetGold].claimedBy = -1;
+  }
+  u.targetGold = -1; u.castTarget = -1;
+  u.state = "dying"; u.stateT = 0;
+  u.vx *= 0.25; u.vz *= 0.25; u.vy = 0;
+  burst(u.x, u.y + u.h * 0.55, u.z, 12, 0.45, 0.55, FLAME_COLORS, 1.2, 0.3);
   AudioSys.vaporize();
   G.vaporized++;
-  deactivateUnit(u);
 }
 function stunUnit(u, duration, dropGold) {
+  if (u.state === "dying") return;
   if (u.immuneT > 0) duration *= 0.35;                 // diminishing returns
   if (dropGold) dropCarriedGold(u, 0.65);
   if (u.targetGold >= 0 && gold[u.targetGold].claimedBy === u.idx) {
@@ -2570,7 +2682,7 @@ function stunUnit(u, duration, dropGold) {
 }
 /* solid unblocked hit: drop gold, hurt, maybe vaporize */
 function hitUnit(u, dmg, fromX, fromZ) {
-  if (!u.active || u.state === "staging" && pointInShield(u.x, u.y + 0.1, u.z) >= 0) return false;
+  if (!u.active || u.state === "dying" || u.state === "staging" && pointInShield(u.x, u.y + 0.1, u.z) >= 0) return false;
   if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) return false;   // portal shield protects
   u.hp -= dmg;
   if (u.hp <= 0) { vaporizeUnit(u); return true; }
@@ -2583,6 +2695,7 @@ function hitUnit(u, dmg, fromX, fromZ) {
   return true;
 }
 function launchUnit(u, vx, vy, vz) {
+  if (u.state === "dying") return;
   if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) return;
   dropCarriedGold(u, 0.9);
   if (u.targetGold >= 0 && gold[u.targetGold].claimedBy === u.idx) {
@@ -2690,7 +2803,7 @@ function integrateUnit(u, dt) {
     if (u.y <= gy) { u.y = gy; u.vy = 0; }
   } else { u.y = gy; u.vy = 0; }
   // hard room collision: floor outline, walls, furniture
-  collideCircleWithRoom(u, 0.063, u.y, u.y + u.h, false);
+  collideCircleWithRoom(u, 0.057, u.y, u.y + u.h, false);
   // face movement
   var sp2 = u.vx * u.vx + u.vz * u.vz;
   if (sp2 > 0.004 && u.state !== "stunned" && u.state !== "launched") {
@@ -2930,7 +3043,7 @@ function updateUnit(u, dt) {
       u.x += u.vx * dt; u.z += u.vz * dt; u.y += u.vy * dt;
       var gy2 = groundYAt(u.x, u.z, u.y + 0.05);
       var preSpeed = Math.hypot(u.vx, u.vz);
-      if (collideCircleWithRoom(u, 0.072, u.y, u.y + u.h, true) && preSpeed > 1.17) {
+      if (collideCircleWithRoom(u, 0.065, u.y, u.y + u.h, true) && preSpeed > 1.17) {
         // slammed into a wall / furniture side
         AudioSys.bonk();
         burst(u.x, u.y + u.h * 0.6, u.z, 8, 0.5, 0.4, [0xd8c3a5, 0xffe082], 0.5, 0.3);
@@ -2986,6 +3099,25 @@ function updateUnit(u, dt) {
       }
       if (insidePortal(u) >= 0 && u.carry.length === 0) {
         // blasted into a portal: it escapes (empty-handed)
+        deactivateUnit(u);
+      }
+      break;
+    }
+    case "dying": {
+      u.vx *= Math.max(0, 1 - dt * 6); u.vz *= Math.max(0, 1 - dt * 6);
+      u.x += u.vx * dt; u.z += u.vz * dt;
+      // sparkles wreathe the fading body, denser early, rising gently
+      var sparkRate = 34 * (1 - u.stateT / DEATH_DUR) + 8;
+      if (Math.random() < dt * sparkRate) {
+        spawnParticle(u.x + rand(-0.045, 0.045),
+          u.y + rand(0, u.h * 1.05), u.z + rand(-0.045, 0.045),
+          rand(-0.05, 0.05), rand(0.08, 0.30), rand(-0.05, 0.05),
+          rand(0.35, 0.75),
+          [0xffe082, 0xffd34d, 0xfff3b0, 0xff9a2e][randi(0, 3)], 0.25, 1.2);
+      }
+      if (u.stateT >= DEATH_DUR) {
+        burst(u.x, u.y + u.h * 0.4, u.z, 8, 0.3, 0.5,
+          [0xffe082, 0xff9a2e, 0x9a9a9a], 0.6, 0.25);
         deactivateUnit(u);
       }
       break;
@@ -3052,10 +3184,10 @@ function doRelayThrow(u) {
 function separateUnits(dt) {
   for (var i = 0; i < units.length; i++) {
     var a = units[i];
-    if (!a.active || a.state === "launched" || a.state === "staging") continue;
+    if (!a.active || a.state === "launched" || a.state === "staging" || a.state === "dying") continue;
     for (var j = i + 1; j < units.length; j++) {
       var b = units[j];
-      if (!b.active || b.state === "launched" || b.state === "staging") continue;
+      if (!b.active || b.state === "launched" || b.state === "staging" || b.state === "dying") continue;
       var dx = b.x - a.x, dz = b.z - a.z;
       var rr = 0.077 + (a.h + b.h) * 0.16;
       var d2 = dx * dx + dz * dz;
@@ -3232,7 +3364,7 @@ function explode(pos) {
   var R = CFG.blastRadius;
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
-    if (!u.active || u.state === "attract") continue;
+    if (!u.active || u.state === "attract" || u.state === "dying") continue;
     var dx = u.x - pos.x, dy = (u.y + u.h * 0.5) - pos.y, dz = u.z - pos.z;
     var d = Math.sqrt(dx * dx + dy * dy + dz * dz);
     if (d > R + u.h * 0.3) continue;
@@ -3273,7 +3405,7 @@ function segmentHitUnit(a, b, pad) {
   var abLen2 = abx * abx + aby * aby + abz * abz || 1e-6;
   for (var i = 0; i < units.length; i++) {
     var u = units[i];
-    if (!u.active || u.state === "attract") continue;
+    if (!u.active || u.state === "attract" || u.state === "dying") continue;
     if (pointInShield(u.x, u.y + u.h * 0.5, u.z) >= 0) continue;
     // two spheres: body + head (generous hitbox for tiny targets)
     for (var s = 0; s < 2; s++) {
@@ -3302,10 +3434,10 @@ function updateProjectiles(dt, time) {
     // trail embers
     p.trailT -= dt;
     if (p.trailT <= 0) {
-      p.trailT = 0.012;
+      p.trailT = 0.02;
       spawnParticle(p.pos.x, p.pos.y, p.pos.z,
-        rand(-0.15, 0.15), rand(0.05, 0.3), rand(-0.15, 0.15),
-        rand(0.18, 0.38), FLAME_COLORS[randi(1, 4)], 0.7, 2.2);
+        rand(-0.06, 0.06), rand(0.02, 0.16), rand(-0.06, 0.06),
+        rand(0.10, 0.24), FLAME_COLORS[randi(1, 4)], 0.7, 2.2);
     }
     var hit = segmentHitUnit(_pa, _pb, 0.036);
     var dirLen = _pb.distanceTo(_pa);
@@ -3337,8 +3469,15 @@ function updateProjectiles(dt, time) {
       p.active = false; p.mesh.visible = false; continue;
     }
     p.mesh.position.copy(p.pos);
-    var flick = 0.9 + Math.sin(time * 55 + i * 7) * 0.18;
-    p.mesh.scale.set(flick, flick, 1.5);
+    _bv2.copy(p.pos).add(p.vel);
+    p.mesh.lookAt(_bv2);   // +Z along travel, flame cones trail behind
+    p.mesh.userData.shellMat.uniforms.uTime.value = time;
+    var flick = 1 + Math.sin(time * 42 + i * 7) * 0.08 +
+      Math.sin(time * 67 + i * 13) * 0.05;
+    p.mesh.scale.set(flick, flick, 1);
+    var lick = 1 + Math.sin(time * 38 + i * 11) * 0.22;
+    p.mesh.userData.tailOuter.scale.set(1, lick, 1);
+    p.mesh.userData.tailInner.scale.set(1, 2 - lick, 1);
   }
   for (i = 0; i < fireballs.length; i++) {
     var f = fireballs[i];
@@ -3483,7 +3622,11 @@ for (var ci = 0; ci < 2; ci++) {
         return;
       }
       if (G.inXR && !xrState.layoutPlaced) { placeXRLayout(true); return; }
-      if (G.mode === "menu" || G.mode === "over") { startGame(); return; }
+      if (G.mode === "menu") { startGame(); return; }
+      if (G.mode === "over") {
+        if (G.time - (G.endedAt || 0) > 1.5) startGame();
+        return;
+      }
       triggerDown("xr" + idx);
     });
     ctrl.addEventListener("selectend", function () {
@@ -3839,6 +3982,7 @@ function onXREnded() {
   scene.fog = new THREE.Fog(0x1a120c, 7, 16);
   previewDragon.visible = true;
   hudSprite.visible = false;
+  endPanel.visible = false;
   debugBtnMesh.visible = false;
   debugPanelMesh.visible = false;
   // restore preview layout + simulated room model
@@ -3991,7 +4135,7 @@ function portalFootprintClear(px, pz, inx, inz) {
 function portalRouteClear(px, pz, inx, inz, hoard, playerPos) {
   if (!layout.floorPoly || layout.floorPoly.length < 3) return true;
   var R = CFG.portalRadius;
-  var ex = px + inx * (R + 0.31), ez = pz + inz * (R + 0.31);
+  var ex = px + inx * (R + 0.16), ez = pz + inz * (R + 0.16);
   var tx = -inz, tz = inx;
   // sightlines to the dome center AND both diameter endpoints, so a
   // dome mostly hidden inside a closet alcove does not pass on its
@@ -4102,10 +4246,10 @@ function snapPortalToBoundary(desired, hoard, playerPos, otherPortal) {
         if (inx * (hoard.x - px) + inz * (hoard.z - pz) < 0) score += 0.9;
         if (len < R * 2) score += (R * 2 - len) * 0.6;  // short notch wall
         var probes = [
-          [px + inx * 0.18, pz + inz * 0.18],
-          [px + inx * 0.38 - inz * 0.27, pz + inz * 0.38 + inx * 0.27],
-          [px + inx * 0.38 + inz * 0.27, pz + inz * 0.38 - inx * 0.27],
-          [px + inx * (R + 0.31), pz + inz * (R + 0.31)]
+          [px + inx * 0.09, pz + inz * 0.09],
+          [px + inx * 0.19 - inz * 0.14, pz + inz * 0.19 + inx * 0.14],
+          [px + inx * 0.19 + inz * 0.14, pz + inz * 0.19 - inx * 0.14],
+          [px + inx * (R + 0.16), pz + inz * (R + 0.16)]
         ];
         var blocked = 0;
         for (var q = 0; q < probes.length; q++) {
@@ -4293,11 +4437,16 @@ function roomCenterPoint(pos, fwd, centerDist) {
      reachable from the player without crossing a wall;
    - never a point outside the detected outline. */
 function resolveHoardSpot(expected, center, pos) {
+  // Keep the 2ft minimum through table/nudge resolution, unless the
+  // expected spot is already the room-center default inside 2ft.
+  var minPlayerDist =
+    Math.hypot(expected.x - pos.x, expected.z - pos.z) >= 0.6096 ? 0.6096 : 0;
   var table = findHoardTable(pos, center, expected);
   if (table) {
     var tx = clamp(expected.x, table.minX + 0.18, table.maxX - 0.18);
     var tz = clamp(expected.z, table.minZ + 0.18, table.maxZ - 0.18);
     var tableOk = Math.hypot(tx - expected.x, tz - expected.z) <= 0.35 &&
+      Math.hypot(tx - pos.x, tz - pos.z) >= minPlayerDist &&
       (!layout.floorPoly || pointInPoly(tx, tz, layout.floorPoly)) &&
       !segmentCrossesWall(pos.x, pos.z, tx, tz,
         layout.floorY + 0.03, layout.floorY + 0.60, 0.07);
@@ -4307,7 +4456,8 @@ function resolveHoardSpot(expected, center, pos) {
     }
   }
   function clearAt(x, z) {
-    return placementClear(x, z, 0.24, 0.02) &&
+    return Math.hypot(x - pos.x, z - pos.z) >= minPlayerDist &&
+      placementClear(x, z, 0.24, 0.02) &&
       (!layout.floorPoly ||
         segmentInsidePoly(pos.x, pos.z, x, z, layout.floorPoly, 0.04)) &&
       !segmentCrossesWall(pos.x, pos.z, x, z,
@@ -4345,7 +4495,7 @@ function resolveHoardSpot(expected, center, pos) {
   return { hoard: new THREE.Vector3(safe.x, layout.floorY, safe.z),
            onTable: false };
 }
-/* Hoard/portals sized to the detected room. The hoard sits 40% of
+/* Hoard/portals sized to the detected room. The hoard sits 30% of
    the distance from the room center toward the player, on the floor
    — or on a tabletop when a table stands right there. Portals snap
    onto a wall/boundary with the whole dome inside the room. */
@@ -4373,14 +4523,18 @@ function computeRoomLayout(pos, fwd) {
   var latB = Math.min(lateral, Math.max(0.35, (ext.right || lateral) - 0.30));
   var centerInfo = roomCenterPoint(pos, fwd, centerDist);
   var centerSpot = new THREE.Vector3(centerInfo.x, layout.floorY, centerInfo.z);
-  // Expected hoard: 40% of the distance from the room center toward
-  // the player. (The old v0 code never computed this: it placed the
-  // pile player + facing * a clamped distance, then let a table snap
-  // or a wide refine search move it with no inside/wall guarantee.)
+  // Expected hoard: 30% of the distance from the room center toward
+  // the player, but never closer than 2 feet (0.6096m) to the player;
+  // if the 30% spot violates that, default to the room center itself.
+  // (If the center is also within 2ft — player standing near the
+  // middle — the center still wins: it is the specified default.)
   var expected = new THREE.Vector3(
-    centerSpot.x + (pos.x - centerSpot.x) * 0.40,
+    centerSpot.x + (pos.x - centerSpot.x) * 0.30,
     layout.floorY,
-    centerSpot.z + (pos.z - centerSpot.z) * 0.40);
+    centerSpot.z + (pos.z - centerSpot.z) * 0.30);
+  if (Math.hypot(expected.x - pos.x, expected.z - pos.z) < 0.6096) {
+    expected.copy(centerSpot);
+  }
   var resolved = resolveHoardSpot(expected, centerSpot, pos);
   var hoard = resolved.hoard;
   var onTable = resolved.onTable;
@@ -4480,7 +4634,7 @@ function maybeReplaceLayout() {
     // outline spans it — that layout is invalid and re-placed
     if (!portalWallClear(pp.x - pd.x * 0.04, pp.z - pd.z * 0.04, pd.x, pd.z,
           layout.hoard, xrState.playerPos)) invalid = true;
-    if (pointInObstacle(pp.x + pd.x * 0.27, pp.z + pd.z * 0.27, 0.09)) invalid = true;
+    if (pointInObstacle(pp.x + pd.x * 0.14, pp.z + pd.z * 0.14, 0.09)) invalid = true;
   }
   // an invalid layout (portal outside / hidden behind the notch) is
   // re-placed whenever refined geometry reveals it; merely
@@ -4991,6 +5145,7 @@ document.getElementById("againBtn").addEventListener("click", function () {
 });
 document.getElementById("menuBtn").addEventListener("click", function () {
   G.mode = "menu";
+  endPanel.visible = false;
   document.getElementById("endCard").style.display = "none";
   document.getElementById("card").style.display = "block";
   document.getElementById("hud").style.display = "none";

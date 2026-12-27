@@ -1,6 +1,6 @@
 # Dragon Hoard MR — Design & State
 
-Last updated: 2026-12-26 (late evening, main reset to v0 + hoard 40% fix; read this first in any new thread)
+Last updated: 2026-12-26 (night, v1 tagged; six post-v1 updates prepared, awaiting Michael's push approval; read this first in any new thread)
 
 ## The game
 
@@ -16,7 +16,8 @@ in play.
   Fireball must land on the same spot flame would have hit.
 - Projectiles originate from the controller ("holding a dragon").
 - Generous shared breath pool; dynamic collision stuns.
-- Sizes mostly 5–8in, rare 3–4in scouts, 10–12in brutes; normally 15–25
+- Sizes mostly 4–7in, rare ~3in scouts, 9–11in brutes (units 10%
+  smaller than v1; speeds unchanged); normally 15–25
   active, up to ~50 peak (proposed numbers, not explicitly confirmed).
 
 ## Delivery
@@ -34,6 +35,9 @@ in play.
 
 - `v0` — milestone Michael called "great" in room one (commit 1a9614c).
   Branch, not a git tag (connector has no tag tool).
+- `v1` — 8eaf119, tagged 2026-12-26 after Michael retested in the
+  problem room: "much better", walls factored in, white mesh ignored
+  for placement/collision. Branch, not a git tag (same as v0).
 - `main` — reset to v0 content at 96da575 (plus this doc), then one
   change on top: hoard placed at 40% of center->player with debug
   visuals (cyan center, white center->player line, white sphere at
@@ -49,13 +53,13 @@ in play.
   coins/portals still used other room outline (largest floor plane)
   while center used player's plane; reproduced offline (expected
   spot in current room, pile resolved to other room's center).
-  Fix prepared, awaiting Michael's go-ahead per process rule:
+  Fix deployed as 8eaf119 after pre-push summary + go-ahead;
   placement outline = player's active floor plane everywhere
   (compute + rebuild), through-wall debug beacons for portals
   (cyan/violet) and actual hoard (yellow), panel portal coords /
   distance / in-green.
-  Michael testing; focus is main-from-v0 only,
-  driven by his feedback. The da03f2f convergence build (world moved
+  Michael retested 8eaf119: "much better" → tagged v1 (above).
+  Focus remains main only, driven by his feedback. The da03f2f convergence build (world moved
   with head) and 61d0399 audited build are history, not deployed.
 - `option1-mesh-steering` — raw-mesh collision/placement/steering + FPS meter,
   no verticality. Deployed once: broken in room two at ~10fps. Parked.
@@ -66,8 +70,10 @@ in play.
 
 1. Portals spawned outside room / in closet / at an angle on furniture.
    Must be in bounds, on a wall, correctly oriented.
-2. Hoard outside room. Must be inside, at 40% from room center toward
-   player (debug white ball showed correct spot; actual hoard differed).
+2. Hoard outside room. Must be inside, between room center and player
+   (debug white ball showed correct spot; actual hoard differed).
+   Current rule (2026-12-26 night): 30% of center->player, at least
+   2ft from the player, else default to the room center.
 3. Log said player outside room while debug center/line were correct —
    debug info and used info must not diverge.
 4. World objects moving with head movement — never acceptable.
@@ -95,7 +101,9 @@ in play.
 - Hoard was player+facing×distance, not center-based; tabletop snap had
   no inside/wall check. Fixed on main-from-v0: center = floor-outline
   area centroid (pulled inside if concave), expected hoard =
-  center + 40% toward player, actual pile = expected unless a table
+  center + 30% toward player (2ft minimum from player, else center;
+  was 40% in the 9f7c4e0–8eaf119 builds), actual pile = expected
+  unless a table
   is right there (validated inside/no-wall) or it is blocked (nearest
   clear inside spot, no wall crossing). Debug draws the stored
   placement snapshot, never live values.
@@ -116,8 +124,17 @@ in play.
 ## Geometry model (current main line)
 
 - Planes do gameplay work: floor outline, wall segments, furniture
-  colliders. Object meshes contribute bounding-box colliders only;
-  global white mesh is display-only (now hidden in debug).
+  colliders. Object meshes contribute bounding-box colliders only.
+  White/global mesh is ignored for placement, pathing and collision
+  decisions; mesh triangles remain a depth-only occluder (raiders
+  hidden behind real furniture) and per-object meshes are one source
+  of furniture bounding boxes. Michael approved this split 2026-12-26.
+- The headset may hand the page geometry from multiple scanned rooms
+  (Space Setup keeps up to 15; WebXR exposes no room ID / active-room
+  flag). Filter by player containment: center AND placement outline
+  come from the floor plane containing the player. Furniture colliders
+  from other rooms are not yet filtered (coordinates normally don't
+  overlap the active room; known gap, same bug class).
 - Portal placement: floor outline + hard wall segments only (walls-only).
 - Debug: squeeze or Room debug button toggles; FPS meter always visible;
   geometry capture (debug on → Capture / C / double-squeeze) dumps JSON.
@@ -128,8 +145,44 @@ in play.
   piles, returned units deposit and head back out, no shooting in.
 - Mesh as source of truth + steering (Option 1 branch): beeline + probe
   rays; verticality later (climb/jump, cat tube loop as terrain).
-- Post-v0 changes Michael may or may not want: 10% smaller world, half-size
-  portals, scorch/ash marks, burning deaths, MR end panel, hoard at 40%.
+- Scorch/ash marks and burning deaths (post-v0 attempts; not on main,
+  not re-requested).
+
+## Post-v1 updates (prepared 2026-12-26 night, NOT yet pushed)
+
+Michael requested, Kit implemented locally on top of v1, awaiting his
+go-ahead per process rules:
+
+1. Units 10% smaller (heights, special scout/brute ranges, collision
+   radii; speeds unchanged).
+2. Gold at 30% of center->player, minimum 2ft (0.6096m) from player,
+   else room center. Table/nudge resolution also respects the 2ft
+   minimum unless the expected spot is already the center default.
+   Edge case: 30% spot is 0.7x center-distance from the player, so if
+   the player stands within ~0.87m of the center, gold defaults to
+   the center (which may itself be within 2ft — specified default).
+3. MR end-of-game summary panel: same title/score/text as the DOM end
+   card, mid-room at the room center facing the player (pushed out to
+   0.9m if the player stands near the center), "pull trigger to
+   defend again", 1.5s restart guard against accidental instant
+   restart. Hidden on start/menu/XR exit.
+4. Portals 50% smaller: dome radius 0.495m -> 0.2475m; staging,
+   exit, mouth-probe and wall-clear offsets scaled with it. Escape
+   trigger radius kept at 0.18m (now a larger fraction of the dome,
+   so escaping is no harder). Units (~0.10-0.15m) still fit staging.
+5. Normal projectiles are crisp mini-fireballs: solid pale core,
+   animated shader shell, two tight trailing flame cones, small faint
+   glow; oriented along travel; shorter/tighter ember trail. Hit
+   radius unchanged (0.036 pad), charged fireball unchanged.
+6. Deaths fade in place over ~1.15s: gold drops immediately, body
+   shrinks/sinks/slumps amid rising sparkles, then a small final
+   burst. Dying units are out of play (not hittable/targetable, not
+   counted for wave end).
+
+Offline verification: JS syntax check; extracted-logic tests for
+two-room center/30%/center-default, 30% spot, blocked-nudge 2ft
+minimum, tabletop pile. No headset verification yet; visual changes
+(projectile look, death fade, end panel) especially need his eyes.
 
 ## Process rules (Michael, 2026-12-26 — binding)
 
