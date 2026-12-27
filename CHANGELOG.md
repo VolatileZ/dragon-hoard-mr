@@ -5,6 +5,13 @@ when Michael says so, and a major bump resets the minor version to 0
 (see DEVELOPMENT.md). Doc-only commits don't bump
 the game version. Commit hashes are on `main` unless noted.
 
+## v3.2 — 2026-12-27 1:40 PM ET
+
+- Fix re-place loop: opportunistic layout re-placement relied on
+  deterministic placement; random pool made every geometry rebuild
+  re-place portals mid-game. Only hard invalidity re-places now.
+- Removed far-left/right portal preference; side walls can win.
+
 ## v3.1 — 2026-12-27 1:29 PM ET
 
 - Portal placement variety: quality pool (clear candidates within

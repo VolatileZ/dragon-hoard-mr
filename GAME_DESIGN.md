@@ -1,6 +1,7 @@
 # Dragon Hoard MR — Design (current state)
 
-Last updated: 2026-12-27 (v3.1: portal placement variety). This file describes the game as it
+Last updated: 2026-12-27 (v3.2: re-place loop fix, no
+far-left/right portal preference). This file describes the game as it
 currently is. History lives in CHANGELOG.md; how we work on it lives in
 DEVELOPMENT.md. Read this first in any new thread.
 
@@ -59,8 +60,9 @@ stragglers fleeing so a wave can never soft-lock.
 
 ## Portals and hoard placement
 
-- Two portal domes (radius 0.272m) on walls, far-left / far-right
-  relative to the player (anti-spawn-camp), whole footprint inside the
+- Two portal domes (radius 0.272m) on walls (far-left/right
+  preference removed v3.2; separation + quality pool spread them),
+  whole footprint inside the
   room. Placement shifts along walls until the dome/exit is clear of
   furniture — an unblocked candidate always beats a blocked one; the
   old best-score placement is only the fallback if every candidate is
@@ -273,7 +275,7 @@ coordinates normally don't overlap the active room).
 ## Branches
 
 - `main` — the game. All work happens here, driven by Michael's
-  headset feedback. Currently v3.1 (v2.0 = the stable milestone
+  headset feedback. Currently v3.2 (v2.0 = the stable milestone
   reference point, 29a8c2d; a major bump resets the minor version
   to 0 — see DEVELOPMENT.md).
 - `v0` (1a9614c), `v1` (8eaf119), `v2` (3a77b6e = v1.14 + doc sync,

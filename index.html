@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.1";
-var BUILD_TIMESTAMP = "2026-12-27 1:29 PM ET";
+var BUILD_VERSION = "v3.2";
+var BUILD_TIMESTAMP = "2026-12-27 1:40 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -6220,8 +6220,11 @@ function computeRoomLayout(pos, fwd) {
   var hoard = resolved.hoard;
   var onTable = resolved.onTable;
   var hoardDist = Math.hypot(hoard.x - pos.x, hoard.z - pos.z);
-  var wantA = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, -latA);
-  var wantB = pos.clone().addScaledVector(fwd, portalDist).addScaledVector(right, latB);
+  // No far-left/right preference (v3.2, Michael): both portals
+  // desire the same far-center spot; separation penalty + random
+  // quality pool spread them, side walls can now win.
+  var wantA = pos.clone().addScaledVector(fwd, portalDist);
+  var wantB = wantA.clone();
   // portal domes attach to the inside of a wall/boundary, whole
   // footprint in bounds; snap B with A known so the pair stays apart
   portalCandidateDebug = [];
@@ -6323,13 +6326,17 @@ function maybeReplaceLayout() {
   // an invalid layout (portal outside / hidden behind the notch) is
   // re-placed whenever refined geometry reveals it; merely
   // opportunistic re-placement stays early-session only
-  var early = performance.now() - xrState.startedAtMs <= 90000;
-  if (!invalid && !(early && G.wave === 1 && activeUnits() < 6)) return;
+  // Opportunistic re-placement removed (v3.1 bug): it relied on
+  // deterministic placement returning the same layout (moved<0.08
+  // bail). Random pool picks differ every call, so every geometry
+  // rebuild re-placed portals mid-game. Only hard invalidity
+  // re-places now.
+  if (!invalid) return;
   var placed = computeRoomLayout(xrState.playerPos, xrState.fwd);
   var moved = Math.hypot(placed.hoard.x - layout.hoard.x, placed.hoard.z - layout.hoard.z) +
     Math.hypot(placed.pA.x - layout.portals[0].x, placed.pA.z - layout.portals[0].z) +
     Math.hypot(placed.pB.x - layout.portals[1].x, placed.pB.z - layout.portals[1].z);
-  if (moved < 0.08 && !invalid) return;   // same layout: nothing gained
+  if (moved < 0.08) return;   // same layout: nothing gained
   layout.roomCenter.copy(placed.center);
   layout.hoardExpected.copy(placed.expected);
   layout.hoardPlayer.copy(placed.player);
