@@ -234,3 +234,5 @@ v3.10-anim.10: death flame halved again (tip ~1.1x unit height), anchored to cor
 v3.10-anim.11: death flame width +60%, height +30% vs anim.10.
 
 v3.10-anim.12: death flame width x3, height +20% vs anim.11.
+
+v3.10-anim.13: flame depthTest off (body was occluding width changes), plateau envelope, width 0.95h height 1.30h.
