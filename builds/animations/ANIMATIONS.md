@@ -238,3 +238,5 @@ v3.10-anim.12: death flame width x3, height +20% vs anim.11.
 v3.10-anim.13: flame depthTest off (body was occluding width changes), plateau envelope, width 0.95h height 1.30h.
 
 v3.10-anim.14: death flame width halved (0.48h), depth test back on.
+
+v3.10-anim.15: stencil portal prototype - forest/staging units in main scene masked by disc stencil, no RT/per-eye passes; renderer stencil:true required.
