@@ -232,3 +232,5 @@ v3.10-anim.9: debugdir removed (directions confirmed correct in headset), death 
 v3.10-anim.10: death flame halved again (tip ~1.1x unit height), anchored to core body all types.
 
 v3.10-anim.11: death flame width +60%, height +30% vs anim.10.
+
+v3.10-anim.12: death flame width x3, height +20% vs anim.11.
