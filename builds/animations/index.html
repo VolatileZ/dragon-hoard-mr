@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.10-anim.16";
-var BUILD_TIMESTAMP = "2026-12-27 7:47 PM ET";
+var BUILD_VERSION = "v3.10-anim.18";
+var BUILD_TIMESTAMP = "2026-12-27 7:53 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -342,7 +342,7 @@ var AudioSys = {
 
 /* ---------------- renderer / scene ---------------- */
 var canvas = document.getElementById("gl");
-var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, stencil: true,
+var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true,
   powerPreference: "high-performance" });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -4946,118 +4946,6 @@ function renderPortalDioramas() {
   }
   renderer.setRenderTarget(prevTarget);
   renderer.xr.enabled = prevXrEnabled;
-}
-
-/* ---- stencil portal prototype (animations branch) ----
-   Forest + staging raiders live in the main scene behind each
-   portal, masked by the disc writing stencil=1. No render
-   targets, no per-eye passes. Crossing units: main slots clip
-   the forest side, clones clip the room side + stencil test. */
-var stencilForestGroups = [];
-var stencilUnitClones = [];
-var stencilPileClones = [];
-function stencilMaskMat(mat) {
-  var m = mat.clone();
-  m.stencilWrite = false;
-  m.depthTest = true;
-  m.stencilFail = THREE.KeepStencilOp;
-  m.stencilZFail = THREE.KeepStencilOp;
-  m.stencilZPass = THREE.KeepStencilOp;
-  return m;
-}
-(function buildStencilPortals() {
-  for (var p = 0; p < 2; p++) {
-    var grp = new THREE.Group();
-    grp.matrixAutoUpdate = false;
-    scene.add(grp);
-    stencilForestGroups.push(grp);
-    /* sky backdrop */
-    var sky = new THREE.Mesh(new THREE.PlaneGeometry(9, 5),
-      stencilMaskMat(new THREE.MeshBasicMaterial({ color: 0xa9d2ee })));
-    sky.position.set(0, 1.6, -3.4);
-    sky.renderOrder = 1;
-    grp.add(sky);
-    dioramaScene.children.forEach(function (child) {
-      if (!child.isMesh) return;
-      if (child === pileNuggets || child === pileCoins) return;
-      var clone = new THREE.Mesh(child.geometry, stencilMaskMat(child.material));
-      clone.position.copy(child.position);
-      clone.quaternion.copy(child.quaternion);
-      clone.scale.copy(child.scale);
-      if (child.isInstancedMesh) {
-        clone = new THREE.InstancedMesh(child.geometry,
-          stencilMaskMat(child.material), child.count);
-        clone.instanceMatrix = child.instanceMatrix;
-        clone.frustumCulled = false;
-      }
-      clone.renderOrder = 1;
-      grp.add(clone);
-    });
-    var pile = new THREE.InstancedMesh(pileNuggets.geometry,
-      stencilMaskMat(pileNuggets.material), CFG.goldCount);
-    pile.instanceMatrix = pileNuggets.instanceMatrix;
-    pile.frustumCulled = false;
-    pile.renderOrder = 2;
-    grp.add(pile);
-    stencilPileClones.push(pile);
-  }
-  /* forest-side unit clones (shared instance buffers) */
-  ALL_UNIT_SLOTS.forEach(function (src) {
-    var mat = stencilMaskMat(unitMat);
-    addPortalClip(mat, -1, -2);
-    var clone = new THREE.InstancedMesh(src.geometry, mat, src.count);
-    clone.instanceMatrix = src.instanceMatrix;
-    clone.frustumCulled = false;
-    clone.renderOrder = 2;
-    scene.add(clone);
-    stencilUnitClones.push([src, clone]);
-  });
-  var goldMat = stencilMaskMat(goldNuggets.material);
-  addPortalClip(goldMat, -1, -2);
-  var goldClone = new THREE.InstancedMesh(goldNuggets.geometry, goldMat,
-    goldNuggets.count);
-  goldClone.instanceMatrix = goldNuggets.instanceMatrix;
-  goldClone.frustumCulled = false;
-  goldClone.renderOrder = 2;
-  scene.add(goldClone);
-  stencilUnitClones.push([goldNuggets, goldClone]);
-  /* discs become stencil writers */
-  portals.forEach(function (portal) {
-    portal.discStencilMat = new THREE.MeshBasicMaterial({
-      colorWrite: false, depthWrite: false, depthTest: false,
-      stencilWrite: true, stencilRef: 1,
-      stencilFunc: THREE.AlwaysStencilFunc,
-      stencilFail: THREE.ReplaceStencilOp,
-      stencilZFail: THREE.ReplaceStencilOp,
-      stencilZPass: THREE.ReplaceStencilOp });
-    portal.disc.visible = false;
-    portal.disc.renderOrder = -5;
-  });
-})();
-function applyPortalDioramaToggle() {
-  var on = dbgOpt.dioramas;
-  stencilForestGroups.forEach(function (g) { g.visible = on; });
-  stencilUnitClones.forEach(function (pair) { pair[1].visible = on; });
-  portals.forEach(function (portal) {
-    if (portal.discFlatMat)
-      portal.disc.material = on ? portal.discStencilMat : portal.discFlatMat;
-  });
-}
-function renderPortalDioramas() {
-  syncPortalAttrs();
-  drawPortalCounter(portals[0], pileCounts[0]);
-  drawPortalCounter(portals[1], pileCounts[1]);
-  if (!dbgOpt.dioramas) return;
-  for (var p = 0; p < 2; p++) {
-    portals[p].grp.updateMatrixWorld();
-    stencilForestGroups[p].matrix.copy(portals[p].grp.matrixWorld);
-    stencilForestGroups[p].matrixWorld.copy(portals[p].grp.matrixWorld);
-    stencilPileClones[p].count = pileCounts[p];
-  }
-  for (var i = 0; i < stencilUnitClones.length; i++) {
-    stencilUnitClones[i][1].instanceColor =
-      stencilUnitClones[i][0].instanceColor;
-  }
 }
 
 /* ---------------- game state ---------------- */
