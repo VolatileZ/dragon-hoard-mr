@@ -247,8 +247,8 @@ function dist2XZ(ax, az, bx, bz) { var dx = ax - bx, dz = az - bz; return dx * d
    that build is v<major>.0 (v1.14 -> v2.0) and later game commits
    continue v2.1, v2.2, ... — never the old minor sequence.
    Timestamp is when this build was made, Eastern Time. */
-var BUILD_VERSION = "v3.10-anim.15";
-var BUILD_TIMESTAMP = "2026-12-27 7:36 PM ET";
+var BUILD_VERSION = "v3.10-anim.16";
+var BUILD_TIMESTAMP = "2026-12-27 7:47 PM ET";
 var BUILD_LABEL = BUILD_VERSION + " · " + BUILD_TIMESTAMP;
 
 /* ---------------- tuning ---------------- */
@@ -4958,10 +4958,8 @@ var stencilUnitClones = [];
 var stencilPileClones = [];
 function stencilMaskMat(mat) {
   var m = mat.clone();
-  m.stencilWrite = true;
-  m.depthTest = false;
-  m.stencilRef = 1;
-  m.stencilFunc = THREE.EqualStencilFunc;
+  m.stencilWrite = false;
+  m.depthTest = true;
   m.stencilFail = THREE.KeepStencilOp;
   m.stencilZFail = THREE.KeepStencilOp;
   m.stencilZPass = THREE.KeepStencilOp;
@@ -5032,7 +5030,7 @@ function stencilMaskMat(mat) {
       stencilFail: THREE.ReplaceStencilOp,
       stencilZFail: THREE.ReplaceStencilOp,
       stencilZPass: THREE.ReplaceStencilOp });
-    portal.disc.material = portal.discStencilMat;
+    portal.disc.visible = false;
     portal.disc.renderOrder = -5;
   });
 })();

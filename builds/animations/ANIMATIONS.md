@@ -240,3 +240,5 @@ v3.10-anim.13: flame depthTest off (body was occluding width changes), plateau e
 v3.10-anim.14: death flame width halved (0.48h), depth test back on.
 
 v3.10-anim.15: stencil portal prototype - forest/staging units in main scene masked by disc stencil, no RT/per-eye passes; renderer stencil:true required.
+
+v3.10-anim.16: stencil masking OFF - forest renders normally in world, no occlusion (perf/look test).

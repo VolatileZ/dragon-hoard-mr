@@ -22,7 +22,7 @@
       "branch": "animations",
       "date": "2026-12-27",
       "basedOn": "v3.10",
-      "note": "new models + animation (v3.10-anim.15), STENCIL portals, ?stress=1"
+      "note": "new models + animation (v3.10-anim.16), forest NO occlusion test"
     }
   ]
 }
