@@ -230,3 +230,5 @@ v3.10-anim.8: ?debugdir=1 four-knight direction audit scene (kb +X,-X,+Z,-Z, fac
 v3.10-anim.9: debugdir removed (directions confirmed correct in headset), death flame -30%.
 
 v3.10-anim.10: death flame halved again (tip ~1.1x unit height), anchored to core body all types.
+
+v3.10-anim.11: death flame width +60%, height +30% vs anim.10.
